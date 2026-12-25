@@ -102,6 +102,10 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
                                            : (st.value("darkMode", false).toBool() ? 1 : 0);
     m_accent = st.value("accent", 0).toInt();
     Theme::setAccent(m_accent);
+    m_bgScheme = st.value("bgScheme", 0).toInt();
+    Theme::setBgScheme(m_bgScheme);
+    m_radius = st.value("radius", 1).toInt();
+    Theme::setRadius(m_radius);
     Theme::animRef() = st.value("animations", true).toBool();
     m_minimizeOnOpen = st.value("minimizeOnOpen", false).toBool();
     m_useClipboard = st.value("useClipboard", true).toBool();
@@ -529,6 +533,18 @@ void MainWindow::connectSettings() {
         m_accent = idx;
         Theme::setAccent(idx);
         QSettings().setValue("accent", idx);
+        applyTheme(true);
+    });
+    connect(m_settings, &SettingsPage::bgSchemeChanged, this, [this](int idx) {
+        m_bgScheme = idx;
+        Theme::setBgScheme(idx);
+        QSettings().setValue("bgScheme", idx);
+        applyTheme(true);
+    });
+    connect(m_settings, &SettingsPage::radiusChanged, this, [this](int idx) {
+        m_radius = idx;
+        Theme::setRadius(idx);
+        QSettings().setValue("radius", idx);
         applyTheme(true);
     });
     connect(m_settings, &SettingsPage::autoStartChanged, this, [](bool on) { AutoStart::setEnabled(on); });
