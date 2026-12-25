@@ -21,6 +21,8 @@
 #include <QFileDialog>
 #include <QMenu>
 #include <QMessageBox>
+#include <QAbstractButton>
+#include <QPushButton>
 #include <QProgressDialog>
 #include <QPainter>
 #include <QPixmap>
@@ -853,11 +855,12 @@ void MainWindow::promptUpdate() {
     box.setDefaultButton(installBtn ? installBtn : (pageBtn ? pageBtn : laterBtn));
     box.exec();
 
-    if (installBtn && box.clickedButton() == installBtn) {
+    const QAbstractButton* clicked = box.clickedButton();
+    if (installBtn && clicked == installBtn) {
         startUpdateDownload();
-    } else if (pageBtn && box.clickedButton() == pageBtn) {
+    } else if (pageBtn && clicked == pageBtn) {
         QDesktopServices::openUrl(QUrl(info.pageUrl));
-    } else if (laterBtn && box.clickedButton() == laterBtn) {
+    } else if (laterBtn && clicked == laterBtn) {
         QSettings().setValue("updateSkippedVersion", info.version);   // quiet until a newer one exists
     }
 }
