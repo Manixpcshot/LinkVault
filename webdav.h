@@ -6,6 +6,7 @@
 
 class QNetworkAccessManager;
 class QNetworkReply;
+class QNetworkRequest;
 
 // WebDAV transport for the same LinkVault-sync.json document the folder sync
 // writes (v3.2). Talks to any WebDAV server (Nextcloud, ownCloud, Apache mod_dav):
