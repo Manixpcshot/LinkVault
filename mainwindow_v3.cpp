@@ -16,6 +16,7 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QCryptographicHash>
+#include <QThread>
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QFileDialog>
@@ -965,15 +966,24 @@ bool MainWindow::applyPortableUpdate(const QString& extractedDir, QString& error
         error = QStringLiteral("فایل LinkVault.exe در بستهٔ به‌روزرسانی پیدا نشد");
         return false;
     }
-    {   // the install folder must be writable (portable + per-user installs are)
+    {   // the install folder must be writable (portable + per-user installs are).
+        // Program Files (all-users) installs fail here; the caller then falls
+        // back to a silent Setup install instead of showing an error.
         QFile probe(appDir + QStringLiteral("/.lv-write-test"));
         if (!probe.open(QIODevice::WriteOnly)) {
-            error = QStringLiteral("پوشهٔ برنامه قابل‌نوشتن نیست؛ برای نصب از صفحهٔ انتشار دانلود کن");
+            error = QStringLiteral("پوشهٔ برنامه قابل‌نوشتن نیست (نصب سیستمی)");
             return false;
         }
         probe.close();
         QFile::remove(probe.fileName());
     }
+    auto fileHash = [](const QString& path) -> QByteArray {
+        QFile f(path);
+        if (!f.open(QIODevice::ReadOnly)) return {};
+        QCryptographicHash h(QCryptographicHash::Sha1);
+        if (!h.addData(&f)) return {};
+        return h.result();
+    };
     QStringList rels;
     QDirIterator it(extractedDir, QDir::Files | QDir::Hidden, QDirIterator::Subdirectories);
     const QDir root(extractedDir);
@@ -994,28 +1004,50 @@ bool MainWindow::applyPortableUpdate(const QString& extractedDir, QString& error
         }
         done.clear();
     };
+    // antivirus and similar tools briefly lock brand-new files; retry a few times
+    auto tryRename = [](const QString& from, const QString& to) -> bool {
+        for (int i = 0; i < 3; ++i) {
+            if (QFile::rename(from, to)) return true;
+            QThread::msleep(150);
+        }
+        return false;
+    };
+    auto tryCopy = [](const QString& src, const QString& dest) -> bool {
+        for (int i = 0; i < 3; ++i) {
+            QFile::remove(dest);
+            if (QFile::copy(src, dest)) return true;
+            QThread::msleep(150);
+        }
+        return false;
+    };
+
     const QString bakSuffix = QStringLiteral(".lvold");
     for (const QString& rel : rels) {
+        const QString src = extractedDir + "/" + rel;
         const QString dest = appDir + "/" + rel;
         QDir().mkpath(QFileInfo(dest).absolutePath());
+        if (QFile::exists(dest) && QFileInfo(dest).size() == QFileInfo(src).size()) {
+            const QByteArray a = fileHash(dest), b = fileHash(src);
+            if (!a.isEmpty() && a == b) continue;         // unchanged (most DLLs): leave it alone
+        }
         Swapped sw;
         sw.dest = dest;
         sw.backup = dest + bakSuffix;
         if (QFile::exists(dest)) {
             QFile::remove(sw.backup);
-            if (!QFile::rename(dest, sw.backup)) {
+            if (!tryRename(dest, sw.backup)) {
                 rollback();
                 error = QStringLiteral("جایگزینی فایل «%1» انجام نشد؛ برنامه دست نخورده موند").arg(rel);
                 return false;
             }
             sw.backedUp = true;
         }
-        if (!QFile::copy(extractedDir + "/" + rel, dest)) {
+        done << sw;                                       // tracked BEFORE the copy so a
+        if (!tryCopy(src, dest)) {                        // partial copy also rolls back
             rollback();
             error = QStringLiteral("کپی فایل «%1» ناموفق بود؛ برنامه دست نخورده موند").arg(rel);
             return false;
         }
-        done << sw;
     }
     return true;
 }
@@ -1348,6 +1380,8 @@ void MainWindow::promptUpdate() {
     QPushButton* installBtn = nullptr;
     if (!info.portableUrl.isEmpty())
         installBtn = box.addButton(QStringLiteral("⬇  به‌روزرسانی درون برنامه"), QMessageBox::AcceptRole);
+    else if (!info.setupUrl.isEmpty())
+        installBtn = box.addButton(QStringLiteral("⬇  به‌روزرسانی بی‌صدا"), QMessageBox::AcceptRole);
     else
         pageBtn = box.addButton(QStringLiteral("مشاهده در گیت‌هاب"), QMessageBox::AcceptRole);
     if (installBtn && !info.pageUrl.isEmpty())
@@ -1358,7 +1392,7 @@ void MainWindow::promptUpdate() {
 
     const QAbstractButton* clicked = box.clickedButton();
     if (installBtn && clicked == installBtn) {
-        startUpdateDownload();
+        startUpdateDownload(info.portableUrl.isEmpty());
     } else if (pageBtn && clicked == pageBtn) {
         QDesktopServices::openUrl(QUrl(info.pageUrl));
     } else if (laterBtn && clicked == laterBtn) {
@@ -1366,8 +1400,10 @@ void MainWindow::promptUpdate() {
     }
 }
 
-void MainWindow::startUpdateDownload() {
-    if (!m_updater || m_updater->lastUpdate().portableUrl.isEmpty()) return;
+void MainWindow::startUpdateDownload(bool useSetup) {
+    if (!m_updater) return;
+    if (useSetup ? m_updater->lastUpdate().setupUrl.isEmpty()
+                 : m_updater->lastUpdate().portableUrl.isEmpty()) return;
     if (m_updateProgress) return;
     m_updateProgress = new QProgressDialog(QStringLiteral("در حال دانلود به‌روزرسانی..."), QStringLiteral("لغو"), 0, 0, this);
     m_updateProgress->setWindowTitle(QStringLiteral("به‌روزرسانی LinkVault"));
@@ -1381,5 +1417,6 @@ void MainWindow::startUpdateDownload() {
         m_updater->cancelDownload();
     });
     m_updateProgress->show();
-    m_updater->downloadPortable(m_updater->lastUpdate());
+    if (useSetup) m_updater->downloadSetup(m_updater->lastUpdate());
+    else m_updater->downloadPortable(m_updater->lastUpdate());
 }

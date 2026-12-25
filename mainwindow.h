@@ -135,7 +135,7 @@ private:
     // auto-update (GitHub Releases; see updater.h / RELEASING.md)
     void checkForUpdates(bool manual);
     void promptUpdate();
-    void startUpdateDownload();
+    void startUpdateDownload(bool useSetup = false);   // portable zip, or silent Setup fallback
     QString updateStatusText() const;
     void setUpdateStatus(const QString& text);
 

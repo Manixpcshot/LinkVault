@@ -14,7 +14,7 @@
 #include <QVersionNumber>
 
 #ifndef LINKVAULT_VERSION
-#  define LINKVAULT_VERSION "3.4"   // fallback; CMake injects the real one from project(VERSION ...)
+#  define LINKVAULT_VERSION "3.5"   // fallback; CMake injects the real one from project(VERSION ...)
 #endif
 
 namespace {
@@ -165,6 +165,27 @@ void UpdateChecker::onDownloadFinished() {
         return;
     }
     emit downloadReady(path);
+}
+
+void UpdateChecker::downloadSetup(const UpdateInfo& info) {
+    if (m_downloadReply || info.setupUrl.isEmpty()) return;
+    const QString dir = QStandardPaths::writableLocation(QStandardPaths::TempLocation);
+    m_downloadDest = dir + QStringLiteral("/LinkVault-Setup-%1.exe").arg(info.version);
+    m_downloadDigest = info.setupDigest;
+    QFile::remove(m_downloadDest);
+    m_downloadFile = new QFile(m_downloadDest, this);
+    if (!m_downloadFile->open(QIODevice::WriteOnly)) {
+        delete m_downloadFile;
+        m_downloadFile = nullptr;
+        emit downloadFailed(QStringLiteral("فایل موقت ساخته نشد"));
+        return;
+    }
+    m_downloadReply = m_nam.get(makeRequest(QUrl(info.setupUrl)));
+    connect(m_downloadReply, &QNetworkReply::downloadProgress, this, &UpdateChecker::onDownloadProgress);
+    connect(m_downloadReply, &QNetworkReply::readyRead, this, [this] {
+        if (m_downloadFile && m_downloadReply) m_downloadFile->write(m_downloadReply->readAll());
+    });
+    connect(m_downloadReply, &QNetworkReply::finished, this, &UpdateChecker::onDownloadFinished);
 }
 
 void UpdateChecker::extractPortable(const QString& zipPath) {
