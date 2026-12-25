@@ -5,6 +5,9 @@
 #include <QHBoxLayout>
 #include <QKeySequenceEdit>
 #include <QLineEdit>
+#include <QComboBox>
+#include <QButtonGroup>
+#include "theme.h"
 #include <QLabel>
 #include <QPushButton>
 #include <QScrollArea>
@@ -82,6 +85,35 @@ SettingsPage::SettingsPage(QWidget* parent) : QWidget(parent) {
     m_theme = new SegmentedControl({"☀️  روز", "🌙  شب", "💻  سیستم"});
     connect(m_theme, &SegmentedControl::currentChanged, this, [this](int i) { if (!m_syncing) emit themeModeChanged(i); });
     addRow(body, "تم برنامه", "روشن، تیره یا هماهنگ با تم ویندوز", m_theme);
+    {   // accent swatches (v3.3): round color buttons, one accent for the whole UI
+        auto* accentBox = new QWidget;
+        auto* ah = new QHBoxLayout(accentBox);
+        ah->setContentsMargins(0, 0, 0, 0);
+        ah->setSpacing(8);
+        auto* group = new QButtonGroup(this);
+        group->setExclusive(true);
+        int nAccent = 0;
+        const Theme::AccentPreset* presets = Theme::accentPresets(&nAccent);
+        for (int i = 0; i < nAccent; ++i) {
+            auto* b = new QPushButton(accentBox);
+            b->setCheckable(true);
+            b->setFixedSize(34, 34);
+            b->setCursor(Qt::PointingHandCursor);
+            b->setToolTip(QString::fromUtf8(presets[i].name));
+            const QString hex = QString::fromLatin1(presets[i].dark);
+            b->setStyleSheet("QPushButton { background: " + hex + "; border: 2px solid " + hex +
+                             "; border-radius: 17px; padding: 0; }"
+                             "QPushButton:checked { border: 3px solid white; }"
+                             "QPushButton:hover { border: 3px solid rgba(128,128,128,160); }");
+            group->addButton(b, i);
+            ah->addWidget(b);
+            m_accentBtns << b;
+        }
+        connect(group, QOverload<int>::of(&QButtonGroup::idClicked), this, [this](int id) {
+            if (!m_syncing) emit accentChanged(id);
+        });
+        addRow(body, "رنگ تأکیدی", "بنفش، کهربایی، زمردی، صورتی و... — روی کل برنامه اعمال می‌شه", accentBox);
+    }
     m_micaDesc = addRow(body, "پس‌زمینه‌ی شیشه‌ای (Mica)",
                         "رنگ‌های والپیپر ویندوز، محو و نرم، پشت برنامه دیده میشه", toggle(&m_mica, &SettingsPage::micaChanged));
     addRow(body, "انیمیشن‌ها", "حرکت نرم کارت‌ها و صفحه‌ها. روی سیستم ضعیف می‌تونی خاموشش کنی",
@@ -164,24 +196,100 @@ SettingsPage::SettingsPage(QWidget* parent) : QWidget(parent) {
     auto* av = new QVBoxLayout(aiBox);
     av->setContentsMargins(0, 0, 0, 0);
     av->setSpacing(6);
+
+    // service presets fill base+model; "دلخواه" leaves whatever the user typed
+    struct AiPreset { const char* base; const char* model; };
+    static const AiPreset kAiPresets[] = {
+        {"https://api.openai.com/v1", "gpt-4o-mini"},              // OpenAI
+        {"https://openrouter.ai/api/v1", "openai/gpt-4o-mini"},    // OpenRouter
+        {"https://api.groq.com/openai/v1", "llama-3.3-70b-versatile"}, // Groq
+        {"https://api.deepseek.com/v1", "deepseek-chat"},          // DeepSeek
+        {"http://localhost:11434/v1", "llama3.2"},                 // Ollama (local, no key)
+    };
+    m_aiPreset = new QComboBox;
+    m_aiPreset->addItems({"OpenAI", "OpenRouter", "Groq", "DeepSeek", "Ollama (لوکال)", "دلخواه (خودم وارد می‌کنم)"});
+    m_aiPreset->setToolTip("سرویس رو انتخاب کن تا آدرس و مدل پیش‌فرض پر بشن");
+    av->addWidget(m_aiPreset);
+
+    auto emitAi = [this] {
+        if (m_syncing) return;
+        emit aiSettingsChanged(m_aiKey->text().trimmed(), m_aiBase->text().trimmed(),
+                               m_aiModelCombo->currentText().trimmed());
+    };
+    connect(m_aiPreset, QOverload<int>::of(&QComboBox::activated), this, [this, emitAi](int idx) {
+        if (idx < 0 || idx >= int(sizeof(kAiPresets) / sizeof(kAiPresets[0]))) return;  // custom
+        m_aiBase->setText(QLatin1String(kAiPresets[idx].base));
+        const QString model = QLatin1String(kAiPresets[idx].model);
+        if (m_aiModelCombo->findText(model) < 0) m_aiModelCombo->addItem(model);
+        m_aiModelCombo->setCurrentText(model);
+        emitAi();
+    });
+
+    // key row with a show/hide eye
+    auto* keyRow = new QWidget;
+    auto* kh = new QHBoxLayout(keyRow);
+    kh->setContentsMargins(0, 0, 0, 0);
+    kh->setSpacing(6);
     m_aiKey = new QLineEdit;
-    m_aiKey->setPlaceholderText("کلید API خودت (OpenAI-compatible)");
+    m_aiKey->setPlaceholderText("کلید API خودت (برای Ollama لوکال لازم نیست)");
     m_aiKey->setEchoMode(QLineEdit::Password);
     m_aiKey->setLayoutDirection(Qt::LeftToRight);
+    auto* eye = new QPushButton("👁");
+    eye->setObjectName("ghost");
+    eye->setCheckable(true);
+    eye->setCursor(Qt::PointingHandCursor);
+    eye->setToolTip("نمایش / مخفی کردن کلید");
+    connect(eye, &QPushButton::toggled, this, [this](bool shown) {
+        m_aiKey->setEchoMode(shown ? QLineEdit::Normal : QLineEdit::Password);
+    });
+    kh->addWidget(m_aiKey, 1);
+    kh->addWidget(eye);
+    av->addWidget(keyRow);
+
     m_aiBase = new QLineEdit;
     m_aiBase->setPlaceholderText("https://api.openai.com/v1");
     m_aiBase->setLayoutDirection(Qt::LeftToRight);
-    m_aiModel = new QLineEdit;
-    m_aiModel->setPlaceholderText("gpt-4o-mini");
-    m_aiModel->setLayoutDirection(Qt::LeftToRight);
-    for (QLineEdit* e : {m_aiKey, m_aiBase, m_aiModel}) {
-        av->addWidget(e);
-        connect(e, &QLineEdit::editingFinished, this, [this] {
-            if (!m_syncing) emit aiSettingsChanged(m_aiKey->text().trimmed(),
-                                                   m_aiBase->text().trimmed(),
-                                                   m_aiModel->text().trimmed());
-        });
-    }
+    av->addWidget(m_aiBase);
+
+    // model row: editable combo (filled by the fetch button) + fetch action
+    auto* modelRow = new QWidget;
+    auto* mh = new QHBoxLayout(modelRow);
+    mh->setContentsMargins(0, 0, 0, 0);
+    mh->setSpacing(6);
+    m_aiModelCombo = new QComboBox;
+    m_aiModelCombo->setEditable(true);
+    m_aiModelCombo->setLayoutDirection(Qt::LeftToRight);
+    auto* fetchModels = button("📥 مدل‌ها");
+    fetchModels->setToolTip("لیست مدل‌های این API رو بگیر و از لیست انتخاب کن");
+    connect(fetchModels, &QPushButton::clicked, this, [this, emitAi] {
+        m_aiKey->clearFocus(); m_aiBase->clearFocus();
+        if (m_aiModelCombo->lineEdit()) m_aiModelCombo->lineEdit()->clearFocus();
+        emitAi();
+        emit aiFetchModelsRequested();
+    });
+    mh->addWidget(m_aiModelCombo, 1);
+    mh->addWidget(fetchModels);
+    av->addWidget(modelRow);
+
+    auto* testBtn = button("🔍  تست اتصال");
+    testBtn->setToolTip("یه درخواست کوچک به API می‌فرسته تا مطمئن بشی کلید و مدل درسته");
+    connect(testBtn, &QPushButton::clicked, this, [this, emitAi] {
+        m_aiKey->clearFocus(); m_aiBase->clearFocus();
+        if (m_aiModelCombo->lineEdit()) m_aiModelCombo->lineEdit()->clearFocus();
+        emitAi();
+        emit aiTestRequested();
+    });
+    m_aiStatus = new QLabel;
+    m_aiStatus->setObjectName("muted");
+    m_aiStatus->setWordWrap(true);
+    av->addWidget(testBtn);
+    av->addWidget(m_aiStatus);
+
+    connect(m_aiKey, &QLineEdit::editingFinished, this, emitAi);
+    connect(m_aiBase, &QLineEdit::editingFinished, this, emitAi);
+    if (m_aiModelCombo->lineEdit())
+        connect(m_aiModelCombo->lineEdit(), &QLineEdit::editingFinished, this, emitAi);
+
     addRow(body, "کلید API",
            "با کلید خودت، از متن صفحه خلاصه و تگ پیشنهاد می‌گیرم (روی کارت: «خلاصه و تگ با AI»). چیزی بدون کلید فرستاده نمی‌شه.",
            aiBox);
@@ -338,9 +446,24 @@ void SettingsPage::sync(const SettingsState& s) {
     if (m_webdavStatus) m_webdavStatus->setText(
         s.webdavUrl.isEmpty() ? QString("خالی بذار تا WebDAV خاموش بمونه و سینک پوشه‌ای کار کنه")
                               : QString("فعاله: %1").arg(s.webdavUrl));
+    if (m_accentBtns.size() > s.accent && s.accent >= 0) m_accentBtns[s.accent]->setChecked(true);
     if (m_aiKey) m_aiKey->setText(s.aiApiKey);
     if (m_aiBase) m_aiBase->setText(s.aiApiBase);
-    if (m_aiModel) m_aiModel->setText(s.aiApiModel);
+    if (m_aiModelCombo) {
+        if (!s.aiApiModel.isEmpty() && m_aiModelCombo->findText(s.aiApiModel) < 0)
+            m_aiModelCombo->addItem(s.aiApiModel);
+        m_aiModelCombo->setCurrentText(s.aiApiModel);
+    }
+    if (m_aiPreset) {
+        int preset = 5;                                     // custom
+        const QString b = s.aiApiBase;
+        if (b.contains(QStringLiteral("openrouter"))) preset = 1;
+        else if (b.contains(QStringLiteral("groq"))) preset = 2;
+        else if (b.contains(QStringLiteral("deepseek"))) preset = 3;
+        else if (b.contains(QStringLiteral("localhost")) || b.contains(QStringLiteral("127.0.0.1"))) preset = 4;
+        else if (b.contains(QStringLiteral("openai.com"))) preset = 0;
+        m_aiPreset->setCurrentIndex(preset);
+    }
     setLinkStatus(s.linkStatus);
     setUpdateStatus(s.updateStatus);
     setSyncStatus(s.syncFolder, s.syncStatus);
@@ -362,6 +485,27 @@ void SettingsPage::setLinkStatus(const QString& text) {
 
 void SettingsPage::setUpdateStatus(const QString& text) {
     if (m_updateStatus) m_updateStatus->setText(text.isEmpty() ? QString("هنوز بررسی نشده") : text);
+}
+
+void SettingsPage::setAiStatus(const QString& text, bool error) {
+    if (!m_aiStatus) return;
+    m_aiStatus->setObjectName(error ? "error" : "muted");
+    m_aiStatus->setText(text);
+    m_aiStatus->style()->unpolish(m_aiStatus);
+    m_aiStatus->style()->polish(m_aiStatus);
+}
+
+void SettingsPage::setAiModels(const QStringList& models) {
+    if (!m_aiModelCombo) return;
+    const QString current = m_aiModelCombo->currentText();
+    m_aiModelCombo->clear();
+    m_aiModelCombo->addItems(models);
+    if (!current.isEmpty() && m_aiModelCombo->findText(current) < 0) m_aiModelCombo->addItem(current);
+    m_aiModelCombo->setCurrentText(current.isEmpty()
+        ? m_aiModelCombo->itemText(0) : current);
+    if (!m_syncing && m_aiKey && m_aiBase)
+        emit aiSettingsChanged(m_aiKey->text().trimmed(), m_aiBase->text().trimmed(),
+                               m_aiModelCombo->currentText().trimmed());
 }
 
 void SettingsPage::setSyncStatus(const QString& folder, const QString& status) {

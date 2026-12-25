@@ -1,5 +1,6 @@
 #pragma once
 #include <QKeySequence>
+#include <QList>
 #include <QWidget>
 
 class QLabel;
@@ -8,11 +9,13 @@ class QFrame;
 class QPushButton;
 class QKeySequenceEdit;
 class QLineEdit;
+class QComboBox;
 class ToggleSwitch;
 class SegmentedControl;
 
 struct SettingsState {
     int themeMode = 0;
+    int accent = 0;               // Theme accent preset (v3.3)
     bool autoStart = false, animations = true, minimizeOnOpen = false, useClipboard = true;
     bool mica = false, micaSupported = false;
     bool closeToTray = false;
@@ -35,10 +38,13 @@ public:
     void setLinkStatus(const QString& text);
     void setUpdateStatus(const QString& text);
     void setSyncStatus(const QString& folder, const QString& status);
+    void setAiStatus(const QString& text, bool error = false);
+    void setAiModels(const QStringList& models);
 
 signals:
     void backRequested();
     void themeModeChanged(int mode);          // 0 light, 1 dark, 2 system
+    void accentChanged(int index);            // Theme accent preset (v3.3)
     void autoStartChanged(bool on);
     void animationsChanged(bool on);
     void minimizeOnOpenChanged(bool on);
@@ -57,6 +63,8 @@ signals:
     void openFolderRequested();
     void webdavSettingsChanged(const QString& url, const QString& user, const QString& pass);
     void aiSettingsChanged(const QString& apiKey, const QString& base, const QString& model);
+    void aiTestRequested();
+    void aiFetchModelsRequested();
     void exportRequested();
     void importRequested();
 
@@ -86,7 +94,10 @@ private:
     QLabel* m_webdavStatus = nullptr;
     QLineEdit* m_aiKey = nullptr;
     QLineEdit* m_aiBase = nullptr;
-    QLineEdit* m_aiModel = nullptr;
+    QComboBox* m_aiPreset = nullptr;
+    QComboBox* m_aiModelCombo = nullptr;
+    QLabel* m_aiStatus = nullptr;
+    QList<QPushButton*> m_accentBtns;
     QLabel* m_syncDesc = nullptr;
     QPushButton* m_syncChoose = nullptr;
     QPushButton* m_syncOff = nullptr;

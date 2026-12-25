@@ -3,7 +3,7 @@
 
 #define AppName    "LinkVault"
 #ifndef AppVersion
-#define AppVersion "3.2"
+#define AppVersion "3.3"
 #endif
 #define AppExe     "LinkVault.exe"
 #ifndef DistDir

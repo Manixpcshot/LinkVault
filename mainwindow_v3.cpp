@@ -33,6 +33,7 @@
 #include <QSystemTrayIcon>
 #include <QTimer>
 #include <QNetworkAccessManager>
+#include <QDirIterator>
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QRegularExpression>
@@ -112,6 +113,7 @@ void MainWindow::persist() {
 SettingsState MainWindow::settingsState() const {
     SettingsState s;
     s.themeMode = m_themeMode;
+    s.accent = m_accent;
     s.autoStart = AutoStart::isEnabled();
     s.animations = Theme::animations();
     s.minimizeOnOpen = m_minimizeOnOpen;
@@ -934,21 +936,190 @@ void MainWindow::showSimilar(const QString& id) {
     showToast(QString("%1 لینک مشابه به زباله‌دان رفت (از زباله‌دان قابل برگشتنن)").arg(n), 3500);
 }
 
+// In-app self-update (v3.3): swap the extracted portable build over the
+// running program's files. A running .exe and its loaded DLLs cannot be
+// overwritten on Windows, but they CAN be renamed -- so every target file is
+// first renamed to "<name>.lvold" (startup deletes those) and then replaced
+// with the new copy. The .exe goes last; any failure rolls everything back.
+bool MainWindow::applyPortableUpdate(const QString& extractedDir, QString& error) {
+    const QString appDir = QCoreApplication::applicationDirPath();
+    if (!QFile::exists(extractedDir + QStringLiteral("/LinkVault.exe"))) {
+        error = QStringLiteral("فایل LinkVault.exe در بستهٔ به‌روزرسانی پیدا نشد");
+        return false;
+    }
+    {   // the install folder must be writable (portable + per-user installs are)
+        QFile probe(appDir + QStringLiteral("/.lv-write-test"));
+        if (!probe.open(QIODevice::WriteOnly)) {
+            error = QStringLiteral("پوشهٔ برنامه قابل‌نوشتن نیست؛ برای نصب از صفحهٔ انتشار دانلود کن");
+            return false;
+        }
+        probe.close();
+        QFile::remove(probe.fileName());
+    }
+    QStringList rels;
+    QDirIterator it(extractedDir, QDir::Files | QDir::Hidden, QDirIterator::Subdirectories);
+    const QDir root(extractedDir);
+    while (it.hasNext()) rels << root.relativeFilePath(it.next());
+    // program files last: if anything fails earlier we roll back cleanly
+    std::stable_sort(rels.begin(), rels.end(), [](const QString& a, const QString& b) {
+        const bool aExe = a.compare(QStringLiteral("LinkVault.exe"), Qt::CaseInsensitive) == 0;
+        const bool bExe = b.compare(QStringLiteral("LinkVault.exe"), Qt::CaseInsensitive) == 0;
+        return aExe == bExe ? (a < b) : !aExe;
+    });
+
+    struct Swapped { QString dest; QString backup; bool backedUp = false; };
+    QList<Swapped> done;
+    auto rollback = [&done] {
+        for (int i = done.size() - 1; i >= 0; --i) {
+            QFile::remove(done[i].dest);
+            if (done[i].backedUp) QFile::rename(done[i].backup, done[i].dest);
+        }
+        done.clear();
+    };
+    const QString bakSuffix = QStringLiteral(".lvold");
+    for (const QString& rel : rels) {
+        const QString dest = appDir + "/" + rel;
+        QDir().mkpath(QFileInfo(dest).absolutePath());
+        Swapped sw;
+        sw.dest = dest;
+        sw.backup = dest + bakSuffix;
+        if (QFile::exists(dest)) {
+            QFile::remove(sw.backup);
+            if (!QFile::rename(dest, sw.backup)) {
+                rollback();
+                error = QStringLiteral("جایگزینی فایل «%1» انجام نشد؛ برنامه دست نخورده موند").arg(rel);
+                return false;
+            }
+            sw.backedUp = true;
+        }
+        if (!QFile::copy(extractedDir + "/" + rel, dest)) {
+            rollback();
+            error = QStringLiteral("کپی فایل «%1» ناموفق بود؛ برنامه دست نخورده موند").arg(rel);
+            return false;
+        }
+        done << sw;
+    }
+    return true;
+}
+
+// ---- shared AI plumbing (settings test / model list / summarize) ----
+
+QString MainWindow::aiErrorText(int httpCode, QNetworkReply* reply) const {
+    QString serverMsg;
+    if (reply) {
+        const QJsonDocument doc = QJsonDocument::fromJson(reply->readAll());
+        serverMsg = doc.object()["error"].toObject()["message"].toString().trimmed();
+    }
+    QString base;
+    switch (httpCode) {
+    case 0:   base = QStringLiteral("به API وصل نشد (اینترنت یا آدرس پایه رو چک کن)"); break;
+    case 400: base = QStringLiteral("درخواست رد شد (HTTP 400) — مدل یا پارامترها رو چک کن"); break;
+    case 401:
+    case 403: base = QStringLiteral("کلید API قبول نشد (HTTP %1)").arg(httpCode); break;
+    case 404: base = QStringLiteral("مدل یا آدرس پایه پیدا نشد (HTTP 404)"); break;
+    case 429: base = QStringLiteral("محدودیت نرخ درخواست (HTTP 429) — کمی بعد دوباره تلاش کن"); break;
+    default:  base = QStringLiteral("خطای API (HTTP %1)").arg(httpCode); break;
+    }
+    if (!serverMsg.isEmpty()) base += QStringLiteral(" — ") + serverMsg.left(140);
+    return base;
+}
+
+namespace {
+struct AiConf { QString key, base, model; bool localNoKey = false; };
+AiConf readAiConf() {
+    const QSettings st;
+    AiConf c;
+    c.key = st.value("aiApiKey").toString().trimmed();
+    c.base = st.value("aiApiBase", QStringLiteral("https://api.openai.com/v1")).toString().trimmed();
+    if (c.base.isEmpty()) c.base = QStringLiteral("https://api.openai.com/v1");
+    while (c.base.endsWith(QLatin1Char('/'))) c.base.chop(1);
+    c.model = st.value("aiApiModel", QStringLiteral("gpt-4o-mini")).toString().trimmed();
+    if (c.model.isEmpty()) c.model = QStringLiteral("gpt-4o-mini");
+    c.localNoKey = c.key.isEmpty()
+        && (c.base.contains(QStringLiteral("localhost")) || c.base.contains(QStringLiteral("127.0.0.1")));
+    return c;
+}
+QNetworkRequest aiAuthRequest(QNetworkAccessManager* nam, const QUrl& url, const QString& key) {
+    Q_UNUSED(nam);
+    QNetworkRequest req(url);
+    req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+    if (!key.isEmpty()) req.setRawHeader("Authorization", "Bearer " + key.toUtf8());
+    req.setTransferTimeout(30000);
+    return req;
+}
+} // namespace
+
+void MainWindow::aiTestConnection() {
+    const AiConf c = readAiConf();
+    if (c.key.isEmpty() && !c.localNoKey) {
+        m_settings->setAiStatus(QStringLiteral("اول کلید API رو وارد کن"), true);
+        return;
+    }
+    m_settings->setAiStatus(QStringLiteral("در حال تست اتصال..."));
+    if (!m_aiNam) m_aiNam = new QNetworkAccessManager(this);
+    const QJsonObject payload{
+        {"model", c.model},
+        {"max_tokens", 1},
+        {"messages", QJsonArray{QJsonObject{{"role", "user"}, {"content", "ping"}}}},
+    };
+    auto* reply = m_aiNam->post(aiAuthRequest(m_aiNam, QUrl(c.base + "/chat/completions"), c.key),
+                                QJsonDocument(payload).toJson());
+    connect(reply, &QNetworkReply::finished, this, [this, reply] {
+        reply->deleteLater();
+        const int code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (reply->error() != QNetworkReply::NoError) {
+            m_settings->setAiStatus(QStringLiteral("❌ ") + aiErrorText(code, reply), true);
+            return;
+        }
+        m_settings->setAiStatus(QStringLiteral("✅ اتصال برقراره — مدل «%1» پاسخ داد").arg(readAiConf().model));
+    });
+}
+
+void MainWindow::aiFetchModels() {
+    const AiConf c = readAiConf();
+    if (c.key.isEmpty() && !c.localNoKey) {
+        m_settings->setAiStatus(QStringLiteral("اول کلید API رو وارد کن"), true);
+        return;
+    }
+    m_settings->setAiStatus(QStringLiteral("در حال گرفتن لیست مدل‌ها..."));
+    if (!m_aiNam) m_aiNam = new QNetworkAccessManager(this);
+    auto* reply = m_aiNam->get(aiAuthRequest(m_aiNam, QUrl(c.base + "/models"), c.key));
+    connect(reply, &QNetworkReply::finished, this, [this, reply] {
+        reply->deleteLater();
+        const int code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (reply->error() != QNetworkReply::NoError) {
+            m_settings->setAiStatus(QStringLiteral("❌ ") + aiErrorText(code, reply), true);
+            return;
+        }
+        const QJsonDocument doc = QJsonDocument::fromJson(reply->readAll());
+        QStringList models;
+        for (const auto& v : doc.object()["data"].toArray()) {
+            const QString id = v.toObject()["id"].toString().trimmed();
+            if (!id.isEmpty()) models << id;
+        }
+        std::sort(models.begin(), models.end());
+        if (models.isEmpty()) {
+            m_settings->setAiStatus(QStringLiteral("مدلی از API برنگشت"), true);
+            return;
+        }
+        m_settings->setAiModels(models);
+        m_settings->setAiStatus(QStringLiteral("✅ %1 مدل پیدا شد — از لیست انتخاب کن").arg(models.size()));
+    });
+}
+
 void MainWindow::aiSummarize(const QString& id) {
     const int i = indexOf(id);
     if (i < 0) return;
     const Bookmark b = m_items[i];
-    QSettings st;
-    const QString key = st.value("aiApiKey").toString().trimmed();
-    if (key.isEmpty()) {
+    const AiConf conf = readAiConf();
+    const QString& key = conf.key;
+    const QString& base = conf.base;
+    const QString& model = conf.model;
+    if (key.isEmpty() && !conf.localNoKey) {
         showToast("اول کلید API رو توی تنظیمات، بخش «هوش مصنوعی» بذار", 4000);
         return;
     }
     if (m_aiBusy) { showToast("یه درخواست AI الان در حال انجامه...", 2500); return; }
-    QString base = st.value("aiApiBase", QStringLiteral("https://api.openai.com/v1")).toString().trimmed();
-    if (base.isEmpty()) base = QStringLiteral("https://api.openai.com/v1");
-    while (base.endsWith(QLatin1Char('/'))) base.chop(1);
-    const QString model = st.value("aiApiModel", QStringLiteral("gpt-4o-mini")).toString().trimmed();
 
     QString text;
     if (!b.archivePath.isEmpty() && QFile::exists(b.archivePath)) {
@@ -977,9 +1148,7 @@ void MainWindow::aiSummarize(const QString& id) {
          }},
     };
     if (!m_aiNam) m_aiNam = new QNetworkAccessManager(this);
-    QNetworkRequest req(QUrl(base + "/chat/completions"));
-    req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
-    req.setRawHeader("Authorization", "Bearer " + key.toUtf8());
+    QNetworkRequest req = aiAuthRequest(m_aiNam, QUrl(base + "/chat/completions"), key);
     req.setTransferTimeout(60000);
     m_aiBusy = true;
     showToast("🤖 در حال گرفتن خلاصه و تگ...", 3000);
@@ -989,7 +1158,7 @@ void MainWindow::aiSummarize(const QString& id) {
         reply->deleteLater();
         const int code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         if (reply->error() != QNetworkReply::NoError) {
-            showToast(QString("خطای AI (HTTP %1). کلید یا آدرس API رو چک کن.").arg(code ? code : -1), 4000);
+            showToast(aiErrorText(code, reply), 4500);
             return;
         }
         const QJsonDocument doc = QJsonDocument::fromJson(reply->readAll());
@@ -1159,8 +1328,8 @@ void MainWindow::promptUpdate() {
     QPushButton* pageBtn = nullptr;
     QPushButton* laterBtn = nullptr;
     QPushButton* installBtn = nullptr;
-    if (!info.setupUrl.isEmpty())
-        installBtn = box.addButton(QStringLiteral("⬇  دانلود و نصب"), QMessageBox::AcceptRole);
+    if (!info.portableUrl.isEmpty())
+        installBtn = box.addButton(QStringLiteral("⬇  به‌روزرسانی درون برنامه"), QMessageBox::AcceptRole);
     else
         pageBtn = box.addButton(QStringLiteral("مشاهده در گیت‌هاب"), QMessageBox::AcceptRole);
     if (installBtn && !info.pageUrl.isEmpty())
@@ -1180,7 +1349,7 @@ void MainWindow::promptUpdate() {
 }
 
 void MainWindow::startUpdateDownload() {
-    if (!m_updater || m_updater->lastUpdate().setupUrl.isEmpty()) return;
+    if (!m_updater || m_updater->lastUpdate().portableUrl.isEmpty()) return;
     if (m_updateProgress) return;
     m_updateProgress = new QProgressDialog(QStringLiteral("در حال دانلود به‌روزرسانی..."), QStringLiteral("لغو"), 0, 0, this);
     m_updateProgress->setWindowTitle(QStringLiteral("به‌روزرسانی LinkVault"));
@@ -1194,5 +1363,5 @@ void MainWindow::startUpdateDownload() {
         m_updater->cancelDownload();
     });
     m_updateProgress->show();
-    m_updater->downloadSetup(m_updater->lastUpdate());
+    m_updater->downloadPortable(m_updater->lastUpdate());
 }

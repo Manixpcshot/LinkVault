@@ -13,6 +13,33 @@ inline bool& animRef()  { static bool a = true;  return a; }
 inline bool isDark()     { return darkRef(); }
 inline bool animations() { return animRef(); }
 
+// ---- accent presets (v3.3): one accent hue drives buttons, selection,
+// input focus, chips and card highlights in both light and dark modes ----
+struct AccentPreset { const char* name; const char* light; const char* dark; };
+inline const AccentPreset* accentPresets(int* count = nullptr) {
+    static const AccentPreset kPresets[] = {
+        { "بنفش",    "#6C5CE7", "#8B7CFF" },  // 0 violet (default)
+        { "کهربایی", "#C77414", "#F5A524" },  // 1 amber
+        { "زمردی",   "#059669", "#34D399" },  // 2 emerald
+        { "صورتی",   "#DB2777", "#F472B6" },  // 3 pink
+        { "آبی",     "#0284C7", "#38BDF8" },  // 4 sky blue
+        { "فیروزه‌ای", "#0D9488", "#2DD4BF" },// 5 teal
+        { "سرخ",     "#DC2626", "#F87171" },  // 6 red
+    };
+    if (count) *count = int(sizeof(kPresets) / sizeof(kPresets[0]));
+    return kPresets;
+}
+inline int& accentRef() { static int a = 0; return a; }
+inline int accentIndex() { return accentRef(); }
+inline void setAccent(int i) {
+    int n = 0; accentPresets(&n);
+    accentRef() = qBound(0, i, n - 1);
+}
+inline QColor accentColor(bool dark) {
+    const AccentPreset& p = accentPresets()[accentRef()];
+    return QColor(dark ? p.dark : p.light);
+}
+
 // ---- motion: cubic-bezier curves close to Windows 11 / Fluent motion ----
 // 3.1: durations and curves live here (single source of truth) so every surface
 // moves with the same soft rhythm: gentle starts, long decelerating tails,
@@ -45,11 +72,13 @@ inline int scaled(int ms) { return animations() ? ms : 1; }
 } // namespace Motion
 
 inline Colors colors(bool dark) {
+    const QColor acc = accentColor(dark);
+    const QColor accHover = dark ? acc.lighter(115) : acc.darker(115);
     return dark
         ? Colors{QColor("#12131C"), QColor("#1C1E2A"), QColor("#2C2F3E"), QColor("#ECEDF4"), QColor("#8B90A3"),
-                 QColor("#8B7CFF"), QColor("#9D90FF"), QColor("#1F2230"), QColor(30, 33, 48, 215)}
+                 acc, accHover, QColor("#1F2230"), QColor(30, 33, 48, 215)}
         : Colors{QColor("#F6F5FC"), QColor("#FFFFFF"), QColor("#E4E4F0"), QColor("#1E1F2B"), QColor("#767B8C"),
-                 QColor("#6C5CE7"), QColor("#5A4BD6"), QColor("#FFFFFF"), QColor(255, 255, 255, 215)};
+                 acc, accHover, QColor("#FFFFFF"), QColor(255, 255, 255, 215)};
 }
 inline Colors colors() { return colors(isDark()); }
 

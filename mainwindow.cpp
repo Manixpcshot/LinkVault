@@ -100,6 +100,8 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     QSettings st;
     m_themeMode = st.contains("themeMode") ? st.value("themeMode").toInt()
                                            : (st.value("darkMode", false).toBool() ? 1 : 0);
+    m_accent = st.value("accent", 0).toInt();
+    Theme::setAccent(m_accent);
     Theme::animRef() = st.value("animations", true).toBool();
     m_minimizeOnOpen = st.value("minimizeOnOpen", false).toBool();
     m_useClipboard = st.value("useClipboard", true).toBool();
@@ -305,14 +307,36 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
         }
     });
     connect(m_updater, &UpdateChecker::downloadReady, this, [this](const QString& path) {
+        m_updateZipPath = path;
+        if (m_updateProgress) {
+            m_updateProgress->setRange(0, 0);
+            m_updateProgress->setLabelText(QStringLiteral("در حال استخراج و نصب به‌روزرسانی درون برنامه..."));
+        }
+        m_updater->extractPortable(path);
+    });
+    connect(m_updater, &UpdateChecker::extracted, this, [this](const QString& dir) {
         if (m_updateProgress) { m_updateProgress->close(); delete m_updateProgress; m_updateProgress = nullptr; }
-        showToast(QStringLiteral("✓  نصاب دانلود شد؛ برنامه بسته و نصاب اجرا می‌شه..."), 3000);
-#ifdef Q_OS_WIN
-        QProcess::startDetached(path, {});
-#else
-        QDesktopServices::openUrl(QUrl::fromLocalFile(path));
-#endif
+        QString error;
+        if (!applyPortableUpdate(dir, error)) {
+            showToast(error.isEmpty() ? QStringLiteral("نصب به‌روزرسانی انجام نشد") : error, 4500);
+            setUpdateStatus(updateStatusText());
+            return;
+        }
+        QDir(dir).removeRecursively();                    // extracted copies no longer needed
+        if (!m_updateZipPath.isEmpty()) { QFile::remove(m_updateZipPath); m_updateZipPath.clear(); }
+        QStringList args = QCoreApplication::arguments().mid(1);
+        args.removeAll(QStringLiteral("--lv-updated"));
+        args << QStringLiteral("--lv-updated");           // new instance waits for this one to exit
+        if (!isVisible()) args << QStringLiteral("--background");
+        showToast(QStringLiteral("✓  به‌روزرسانی نصب شد؛ برنامه دوباره باز می‌شه..."), 3000);
+        QProcess::startDetached(QCoreApplication::applicationDirPath() + QStringLiteral("/LinkVault.exe"),
+                                args, QCoreApplication::applicationDirPath());
         quitApp();
+    });
+    connect(m_updater, &UpdateChecker::installFailed, this, [this](const QString& error) {
+        if (m_updateProgress) { m_updateProgress->close(); delete m_updateProgress; m_updateProgress = nullptr; }
+        showToast(error.isEmpty() ? QStringLiteral("نصب به‌روزرسانی انجام نشد") : error, 4500);
+        setUpdateStatus(updateStatusText());
     });
     connect(m_updater, &UpdateChecker::downloadFailed, this, [this](const QString&) {
         if (m_updateProgress) { m_updateProgress->close(); delete m_updateProgress; m_updateProgress = nullptr; }
@@ -501,6 +525,12 @@ void MainWindow::connectSettings() {
         QSettings().setValue("themeMode", mode);
         applyTheme(true);
     });
+    connect(m_settings, &SettingsPage::accentChanged, this, [this](int idx) {
+        m_accent = idx;
+        Theme::setAccent(idx);
+        QSettings().setValue("accent", idx);
+        applyTheme(true);
+    });
     connect(m_settings, &SettingsPage::autoStartChanged, this, [](bool on) { AutoStart::setEnabled(on); });
     connect(m_settings, &SettingsPage::animationsChanged, this, [](bool on) {
         Theme::animRef() = on;
@@ -594,8 +624,13 @@ void MainWindow::connectSettings() {
         QSettings().setValue("aiApiKey", key);
         QSettings().setValue("aiApiBase", base);
         QSettings().setValue("aiApiModel", model);
-        showToast(key.isEmpty() ? "کلید API پاک شد" : "✓  تنظیمات AI ذخیره شد", 2500);
+        const bool local = base.contains(QStringLiteral("localhost"))
+                        || base.contains(QStringLiteral("127.0.0.1"));
+        showToast(key.isEmpty() && !local ? "تنظیمات AI ذخیره شد (کلید خالی است)"
+                                          : "✓  تنظیمات AI ذخیره شد", 2200);
     });
+    connect(m_settings, &SettingsPage::aiTestRequested, this, [this] { aiTestConnection(); });
+    connect(m_settings, &SettingsPage::aiFetchModelsRequested, this, [this] { aiFetchModels(); });
     connect(m_settings, &SettingsPage::exportRequested, this, &MainWindow::exportData);
     connect(m_settings, &SettingsPage::importRequested, this, &MainWindow::importData);
 }
