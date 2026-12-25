@@ -115,12 +115,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "=== VC++ runtime (side-by-side, x64) ===" | Tee-Object -Append build.log
           $vsInstall = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $vsInstall | Tee-Object -Append build.log
           $redist = Join-Path $vsInstall "VC\Redist\MSVC"
-          $crtVer = Get-ChildItem $redist -Directory | Sort-Object Name -Descending | Select-Object -First 1
-          $crt = Join-Path $crtVer.FullName "x64\Microsoft.VC143.CRT"
-          if (-not (Test-Path $crt)) { throw "x64 VC143 CRT directory not found at $crt" }
-          $crt | Tee-Object -Append build.log
-          Copy-Item (Join-Path $crt "*.dll") dist\ -Force -ErrorAction Stop
+          $crtCandidates = Get-ChildItem $redist -Recurse -Directory -Filter "Microsoft.VC143.CRT" -ErrorAction SilentlyContinue | Where-Object { $_.Parent.Name -eq "x64" }
+          $crtCandidates | ForEach-Object { $_.FullName } | Tee-Object -Append build.log
+          $crt = $crtCandidates | Select-Object -First 1
+          if (-not $crt) { throw "x64 Microsoft.VC143.CRT not found under $redist" }
+          Copy-Item (Join-Path $crt.FullName "*.dll") dist\ -Force -ErrorAction Stop
           "=== ANGLE / SwiftShader / Vulkan files from Qt bin (if windeployqt missed any) ===" | Tee-Object -Append build.log
           foreach ($extra in @("libEGL.dll","libGLESv2.dll","d3dcompiler_47.dll","vk_swiftshader.dll","libvk_swiftshader.dll","vulkan-1.dll","dxcompiler.dll","dxil.dll")) {
             $src = Join-Path "C:\Qt\6.8.3\msvc2022_64\bin" $extra
