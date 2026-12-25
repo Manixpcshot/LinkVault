@@ -41,4 +41,5 @@ target_compile_definitions(LinkVault PRIVATE LINKVAULT_VERSION="${PROJECT_VERSIO
 target_link_libraries(LinkVault PRIVATE Qt6::Widgets Qt6::Network)
 if(WIN32)
     target_link_libraries(LinkVault PRIVATE dwmapi)   # rounded corners on Windows 11
+    target_link_libraries(LinkVault PRIVATE bcrypt)   # AES-256 for encrypted export (crypto.cpp)
 endif()
