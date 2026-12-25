@@ -1,6 +1,7 @@
 #pragma once
 #include <QMainWindow>
 #include <QUrl>
+#include <QWebEnginePage>
 #include <QWebEngineView>
 
 class QLineEdit;
@@ -11,7 +12,7 @@ class BrowserView : public QWebEngineView {
 public:
     explicit BrowserView(QWidget* parent = nullptr) : QWebEngineView(parent) {}
 protected:
-    QWebEngineView* createWindow(WindowType) override { return this; }
+    QWebEngineView* createWindow(QWebEnginePage::WebWindowType) override { return this; }
 };
 
 // Simple built-in browser (v3.6): one reusable window with back/forward,
