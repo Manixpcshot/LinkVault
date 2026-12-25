@@ -14,6 +14,14 @@
 #include <QStyle>
 #include <QVBoxLayout>
 
+static QString settingsNorm(QString s) {
+    s = s.toLower();
+    s.replace(QChar(0x064A), QChar(0x06CC));
+    s.replace(QChar(0x0643), QChar(0x06A9));
+    s.remove(QChar(0x200C));
+    return s.simplified();
+}
+
 static const char* kQuickDesc = "از هر جای ویندوز، لینک کپی‌شده رو سریع ذخیره کن";
 static const char* kPaletteDesc = "پنجره‌ی جستجو و باز کردن سریع لینک‌ها از هر جای ویندوز (داخل برنامه: Ctrl+K)";
 
@@ -42,6 +50,12 @@ SettingsPage::SettingsPage(QWidget* parent) : QWidget(parent) {
     titleBox->addWidget(sub);
     header->addLayout(titleBox);
     header->addStretch();
+    m_settingsSearch = new QLineEdit;
+    m_settingsSearch->setPlaceholderText("🔍  جستجو در تنظیمات...");
+    m_settingsSearch->setClearButtonEnabled(true);
+    m_settingsSearch->setFixedWidth(230);
+    connect(m_settingsSearch, &QLineEdit::textChanged, this, &SettingsPage::applySettingsFilter);
+    header->addWidget(m_settingsSearch);
     header->addWidget(back);
     root->addLayout(header);
 
@@ -145,6 +159,10 @@ SettingsPage::SettingsPage(QWidget* parent) : QWidget(parent) {
            toggle(&m_min, &SettingsPage::minimizeOnOpenChanged));
     addRow(body, "پر کردن خودکار از کلیپ‌بورد", "اگه لینکی کپی کرده باشی، موقع افزودن خودش وارد میشه",
            toggle(&m_clip, &SettingsPage::clipboardChanged));
+    addRow(body, "مرورگر داخلی", "لینک‌ها داخل خود LinkVault باز بشن (یه مرورگر ساده)؛ خاموشش کنی با مرورگر پیش‌فرض ویندوز باز می‌شن",
+           toggle(&m_intBrowser, &SettingsPage::internalBrowserChanged));
+    addRow(body, "نسخهٔ آفلاین خودکار", "متن صفحه‌ها موقع گرفتن عنوان و عکس، خودکار برای خواندن بدون اینترنت ذخیره بشه",
+           toggle(&m_autoArchive, &SettingsPage::autoArchiveChanged));
 
     // ---- global hotkeys ----
     cl->addWidget(makeCard("🌍  میانبرهای سراسری", &body));
@@ -330,6 +348,9 @@ SettingsPage::SettingsPage(QWidget* parent) : QWidget(parent) {
     auto* imp = button("⬇  وارد کردن");
     connect(imp, &QPushButton::clicked, this, &SettingsPage::importRequested);
     addRow(body, "وارد کردن لینک‌ها", "از فایل پشتیبان LinkVault یا بوکمارک‌های خروجی کروم / فایرفاکس (HTML)", imp);
+    auto* resetBtn = button("↺  بازنشانی تنظیمات");
+    connect(resetBtn, &QPushButton::clicked, this, &SettingsPage::resetSettingsRequested);
+    addRow(body, "بازنشانی تنظیمات", "همه‌ی تنظیمات به پیش‌فرض برمی‌گردن و برنامه ری‌استارت می‌شه (لینک‌ها دست نمی‌خورن)", resetBtn);
 
     // ---- shortcuts ----
     cl->addWidget(makeCard("⌨️  میانبرها", &body));
@@ -407,12 +428,15 @@ QFrame* SettingsPage::makeCard(const QString& title, QVBoxLayout** body) {
     v->addWidget(t);
     v->addSpacing(4);
     *body = v;
+    m_curCard = f;
+    m_filterCards << f;
     return f;
 }
 
 QLabel* SettingsPage::addRow(QVBoxLayout* body, const QString& title, const QString& desc, QWidget* control) {
+    QFrame* sep = nullptr;
     if (body->count() > 2) {                       // separator between rows (title + spacing come first)
-        auto* sep = new QFrame;
+        sep = new QFrame;
         sep->setObjectName("sep");
         sep->setFixedHeight(1);
         body->addWidget(sep);
@@ -433,7 +457,21 @@ QLabel* SettingsPage::addRow(QVBoxLayout* body, const QString& title, const QStr
     h->addLayout(tv, 1);
     h->addWidget(control, 0, Qt::AlignVCenter);
     body->addWidget(row);
+    m_filterRows << FilterEntry{settingsNorm(title + " " + desc), row, sep, m_curCard};
     return d;
+}
+
+void SettingsPage::applySettingsFilter(const QString& query) {
+    const QString q = settingsNorm(query);
+    QList<QFrame*> visibleCards;
+    for (const FilterEntry& e : std::as_const(m_filterRows)) {
+        const bool show = q.isEmpty() || e.hay.contains(q);
+        if (e.row) e.row->setVisible(show);
+        if (e.sep) e.sep->setVisible(show);
+        if (show && e.card && !visibleCards.contains(e.card)) visibleCards << e.card;
+    }
+    for (QFrame* card : std::as_const(m_filterCards))
+        card->setVisible(q.isEmpty() || visibleCards.contains(card));
 }
 
 void SettingsPage::sync(const SettingsState& s) {
@@ -443,6 +481,8 @@ void SettingsPage::sync(const SettingsState& s) {
     m_anim->setChecked(s.animations);
     m_min->setChecked(s.minimizeOnOpen);
     m_clip->setChecked(s.useClipboard);
+    if (m_intBrowser) m_intBrowser->setChecked(s.internalBrowser);
+    if (m_autoArchive) m_autoArchive->setChecked(s.autoArchive);
     m_mica->setChecked(s.mica && s.micaSupported);
     m_mica->setEnabled(s.micaSupported);
     if (!s.micaSupported) m_micaDesc->setText("فقط روی ویندوز، وقتی والپیپر تصویری داری در دسترسه");

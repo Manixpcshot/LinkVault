@@ -5,6 +5,7 @@
 #include "backdrop.h"
 #include "card.h"
 #include "dialogs.h"
+#include "browser.h"
 #include "hotkey.h"
 #include "linkchecker.h"
 #include "settingspage.h"
@@ -37,6 +38,7 @@
 #include <QDirIterator>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QProcess>
 #include <QRegularExpression>
 #include <QUrl>
 #include <QUuid>
@@ -115,6 +117,8 @@ SettingsState MainWindow::settingsState() const {
     SettingsState s;
     s.themeMode = m_themeMode;
     s.accent = m_accent;
+    s.internalBrowser = m_internalBrowser;
+    s.autoArchive = m_autoArchive;
     s.bgScheme = m_bgScheme;
     s.radius = m_radius;
     s.autoStart = AutoStart::isEnabled();
@@ -1155,6 +1159,30 @@ void MainWindow::aiFetchModels() {
         m_settings->setAiModels(models);
         m_settings->setAiStatus(QStringLiteral("✅ %1 مدل پیدا شد — از لیست انتخاب کن").arg(models.size()));
     });
+}
+
+void MainWindow::openInternalBrowser(const QString& url) {
+    if (!m_browser) m_browser = new InternalBrowser(this);
+    m_browser->show();
+    m_browser->raise();
+    m_browser->activateWindow();
+    m_browser->openUrl(QUrl(url));
+}
+
+void MainWindow::resetSettings() {
+    if (QMessageBox::question(this, "بازنشانی تنظیمات",
+            "همه‌ی تنظیمات (تم، میانبرها، سینک، کلید AI و...) به پیش‌فرض برمی‌گردن و برنامه ری‌استارت می‌شه.\n"
+            "لینک‌ها و کالکشن‌ها دست نمی‌خورن. ادامه بدم؟") != QMessageBox::Yes)
+        return;
+    QSettings().clear();
+    QSettings().sync();
+    QStringList args = QCoreApplication::arguments().mid(1);
+    args.removeAll(QStringLiteral("--lv-updated"));
+    args << QStringLiteral("--lv-updated");           // new instance waits for this one to exit
+    if (!isVisible()) args << QStringLiteral("--background");
+    QProcess::startDetached(QCoreApplication::applicationDirPath() + QStringLiteral("/LinkVault.exe"),
+                            args, QCoreApplication::applicationDirPath());
+    quitApp();
 }
 
 void MainWindow::aiSummarize(const QString& id) {

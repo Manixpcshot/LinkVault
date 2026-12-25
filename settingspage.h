@@ -27,6 +27,7 @@ struct SettingsState {
     QKeySequence quickAddKey, paletteKey;
     QString syncFolder, syncStatus, linkStatus, updateStatus, appVersion;
     QString webdavUrl, webdavUser, webdavPass, aiApiKey, aiApiBase, aiApiModel;
+    bool internalBrowser = true, autoArchive = true;   // v3.6
     int total = 0, pinned = 0;
 };
 
@@ -69,10 +70,14 @@ signals:
     void aiSettingsChanged(const QString& apiKey, const QString& base, const QString& model);
     void aiTestRequested();
     void aiFetchModelsRequested();
+    void internalBrowserChanged(bool on);
+    void autoArchiveChanged(bool on);
+    void resetSettingsRequested();
     void exportRequested();
     void importRequested();
 
 private:
+    void applySettingsFilter(const QString& query);
     QFrame* makeCard(const QString& title, QVBoxLayout** body);
     QLabel* addRow(QVBoxLayout* body, const QString& title, const QString& desc, QWidget* control);
     QWidget* makeKeyEditor(QKeySequenceEdit** edit, int which);
@@ -86,6 +91,13 @@ private:
     ToggleSwitch* m_tray;
     ToggleSwitch* m_check;
     ToggleSwitch* m_autoUpdate = nullptr;
+    ToggleSwitch* m_intBrowser = nullptr;
+    ToggleSwitch* m_autoArchive = nullptr;
+    QLineEdit* m_settingsSearch = nullptr;
+    QFrame* m_curCard = nullptr;
+    struct FilterEntry { QString hay; QWidget* row = nullptr; QWidget* sep = nullptr; QFrame* card = nullptr; };
+    QList<FilterEntry> m_filterRows;
+    QList<QFrame*> m_filterCards;
     QLabel* m_updateStatus = nullptr;
     QLabel* m_linkStatus = nullptr;
     QKeySequenceEdit* m_quickKey = nullptr;

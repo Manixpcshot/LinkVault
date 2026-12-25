@@ -32,6 +32,7 @@ class CollectionBar;
 class Toast;
 class GlobalHotkeys;
 class LinkChecker;
+class InternalBrowser;
 class QProgressDialog;
 class QNetworkReply;
 
@@ -93,6 +94,8 @@ private:
     void openArchive(const QString& id);
     void showStats();
     void aiSummarize(const QString& id);
+    void openInternalBrowser(const QString& url);
+    void resetSettings();
     void aiTestConnection();                       // settings: tiny ping to the configured API
     void aiFetchModels();                          // settings: GET {base}/models -> model combo
     QString aiErrorText(int httpCode, QNetworkReply* reply) const;   // friendly Persian AI errors
@@ -204,6 +207,7 @@ private:
     WebDavSync* m_webdav = nullptr;
     QTimer* m_webdavTimer = nullptr;
     QNetworkAccessManager* m_aiNam = nullptr;
+    InternalBrowser* m_browser = nullptr;
     bool m_aiBusy = false;
     GlobalHotkeys* m_hotkeys = nullptr;
     QuickAddPanel* m_quickAdd = nullptr;
@@ -227,6 +231,8 @@ private:
     QString m_collectionFilter;   // empty = all collections
     bool m_minimizeOnOpen = false;
     bool m_useClipboard = true;
+    bool m_internalBrowser = true;   // open links in the built-in browser (v3.6)
+    bool m_autoArchive = true;       // save an offline page copy while fetching (v3.6)
     bool m_mica = false;
     bool m_closeToTray = false;
     bool m_trayHintShown = false;
