@@ -3,7 +3,7 @@
 
 #define AppName    "LinkVault"
 #ifndef AppVersion
-#define AppVersion "3.1"
+#define AppVersion "3.2"
 #endif
 #define AppExe     "LinkVault.exe"
 #ifndef DistDir
@@ -54,6 +54,10 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopico
 
 [Registry]
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "LinkVault"; ValueData: """{app}\{#AppExe}"" --background"; Flags: uninsdeletevalue; Tasks: autostart
+; lv:// deep-link protocol (browser extension / bookmarks): lv://add?url=...&title=...&collection=...
+Root: HKCU; Subkey: "Software\Classes\lv"; ValueType: string; ValueData: "URL:LinkVault Bookmark Protocol"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\lv"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\lv\shell\open\command"; ValueType: string; ValueData: """{app}\{#AppExe}"" ""%1"""; Flags: uninsdeletevalue
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent

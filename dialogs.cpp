@@ -2,6 +2,9 @@
 #include <QDateTimeEdit>
 #include <QGridLayout>
 #include <QLineEdit>
+#include <QPlainTextEdit>
+#include <QRegularExpression>
+#include <QCheckBox>
 #include <QLabel>
 #include <QPushButton>
 #include <QVBoxLayout>
@@ -21,7 +24,8 @@ bool isWebUrl(const QUrl& u) {
 
 // ============================== BookmarkDialog ==============================
 
-BookmarkDialog::BookmarkDialog(QWidget* parent, const QString& title, const QString& url, const QString& name)
+BookmarkDialog::BookmarkDialog(QWidget* parent, const QString& title, const QString& url, const QString& name,
+                               const QStringList& tags, const QString& note)
     : QDialog(parent) {
     setWindowTitle(title);
     setMinimumWidth(480);
@@ -46,6 +50,19 @@ BookmarkDialog::BookmarkDialog(QWidget* parent, const QString& title, const QStr
     m_name->setPlaceholderText("مثلاً: پروژه فلان");
     lay->addWidget(l2); lay->addWidget(m_name);
 
+    lay->addSpacing(6);
+    auto* l3 = new QLabel("تگ‌ها (اختیاری، با ویرگول جدا کن)"); l3->setObjectName("muted");
+    m_tags = new QLineEdit(tags.join(QStringLiteral("، ")));
+    m_tags->setPlaceholderText("مثلاً: آموزش، توسعه، خواندنی‌ها");
+    lay->addWidget(l3); lay->addWidget(m_tags);
+    lay->addSpacing(4);
+
+    auto* l4 = new QLabel("یادداشت (اختیاری)"); l4->setObjectName("muted");
+    m_note = new QPlainTextEdit(note);
+    m_note->setPlaceholderText("هر چی دربارهٔ این لینک یادت میاد اینجا بنویس...");
+    m_note->setMaximumHeight(84);
+    lay->addWidget(l4); lay->addWidget(m_note);
+
     auto* hint = new QLabel("اگه اسم رو خالی بذاری، عنوان خود سایت رو می‌ذارم. عکس سایت هم خودکار گرفته میشه.");
     hint->setObjectName("muted"); hint->setWordWrap(true);
     lay->addWidget(hint);
@@ -69,6 +86,18 @@ BookmarkDialog::BookmarkDialog(QWidget* parent, const QString& title, const QStr
 QString BookmarkDialog::url() const  { return parseUserUrl(m_url->text()).toString(); }
 QString BookmarkDialog::name() const { return m_name->text().trimmed(); }
 
+QStringList BookmarkDialog::tags() const {
+    QStringList out;
+    const QStringList parts = m_tags->text().split(QRegularExpression(QStringLiteral("[,،;]")), Qt::SkipEmptyParts);
+    for (const QString& p : parts) {
+        const QString t = p.trimmed();
+        if (!t.isEmpty() && !out.contains(t)) out << t;
+    }
+    return out;
+}
+
+QString BookmarkDialog::note() const { return m_note->toPlainText().trimmed(); }
+
 void BookmarkDialog::accept() {
     if (!isWebUrl(parseUserUrl(m_url->text()))) {
         m_error->setText("آدرس درست نیست، یه لینک معتبر وارد کن.");
@@ -81,7 +110,8 @@ void BookmarkDialog::accept() {
 
 // ============================== CollectionDialog ==============================
 
-CollectionDialog::CollectionDialog(QWidget* parent, const QString& title, const QString& name, const QString& emoji)
+CollectionDialog::CollectionDialog(QWidget* parent, const QString& title, const QString& name, const QString& emoji,
+                                   const QString& smartRule)
     : QDialog(parent), m_emoji(emoji.isEmpty() ? QStringLiteral("📁") : emoji) {
     setWindowTitle(title);
     setMinimumWidth(440);
@@ -121,6 +151,18 @@ CollectionDialog::CollectionDialog(QWidget* parent, const QString& title, const 
         grid->addWidget(b, i / 8, i % 8);
     }
     lay->addLayout(grid);
+    lay->addSpacing(8);
+
+    m_smart = new QCheckBox("کالکشن هوشمند (خودکار پر می‌شه)");
+    m_smart->setChecked(!smartRule.isEmpty());
+    m_smart->setCursor(Qt::PointingHandCursor);
+    lay->addWidget(m_smart);
+    m_rule = new QLineEdit(smartRule);
+    m_rule->setPlaceholderText("site:github.com  یا  tag:آموزش  یا  یه کلمه از عنوان");
+    m_rule->setLayoutDirection(Qt::LeftToRight);
+    m_rule->setEnabled(m_smart->isChecked());
+    lay->addWidget(m_rule);
+    connect(m_smart, &QCheckBox::toggled, m_rule, &QWidget::setEnabled);
 
     m_error = new QLabel; m_error->setObjectName("error"); m_error->hide();
     lay->addWidget(m_error);
@@ -139,7 +181,17 @@ CollectionDialog::CollectionDialog(QWidget* parent, const QString& title, const 
 
 QString CollectionDialog::name() const { return m_name->text().simplified(); }
 
+QString CollectionDialog::smartRule() const {
+    return m_smart->isChecked() ? m_rule->text().trimmed() : QString();
+}
+
 void CollectionDialog::accept() {
+    if (m_smart->isChecked() && m_rule->text().trimmed().isEmpty()) {
+        m_error->setText("برای کالکشن هوشمند یه قانون بنویس (مثل site:github.com).");
+        m_error->show();
+        m_rule->setFocus();
+        return;
+    }
     if (name().isEmpty()) {
         m_error->setText("یه اسم براش بنویس.");
         m_error->show();

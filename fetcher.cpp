@@ -74,6 +74,7 @@ void ThumbnailFetcher::fetch(const QString& id, const QUrl& url) {
         QList<QUrl> covers, icons;
         if (reply->error() == QNetworkReply::NoError) {
             const QString html = QString::fromUtf8(reply->readAll().left(1536 * 1024));
+            job->html = html;                    // kept for the offline page archive (v3.2)
             const QUrl base = reply->url();
             job->title = pageTitle(html);
             for (const char* key : {"og:image", "og:image:url", "og:image:secure_url", "twitter:image"}) {
@@ -119,5 +120,5 @@ void ThumbnailFetcher::download(JobPtr job, QList<QUrl> candidates, bool isCover
 }
 
 void ThumbnailFetcher::done(JobPtr job) {
-    if (--job->pending == 0) emit finished(job->id, job->cover, job->icon, job->title);
+    if (--job->pending == 0) emit finished(job->id, job->cover, job->icon, job->title, job->html);
 }

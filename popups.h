@@ -49,7 +49,7 @@ class QuickAddPanel : public FloatingPanel {
 public:
     explicit QuickAddPanel(QWidget* parent = nullptr);
     // collections: (id, label) pairs; first entry should be ("", "بدون کالکشن")
-    void open(const QString& url, const QList<QPair<QString, QString>>& collections, const QString& currentCollection);
+    void open(const QString& url, const QList<QPair<QString, QString>>& collections, const QString& currentCollection, const QString& name = {});
     void showSaved(const QString& name);
     void showError(const QString& text);
 

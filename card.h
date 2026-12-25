@@ -46,6 +46,12 @@ signals:
     void refreshRequested(const QString& id);
     void pinToggleRequested(const QString& id);
     void copyRequested(const QString& id);
+    // ---- v3.2 ----
+    void tagEditRequested(const QString& id);
+    void similarRequested(const QString& id);
+    void archiveRequested(const QString& id);
+    void restoreRequested(const QString& id);
+    void purgeRequested(const QString& id);
 
 protected:
     void paintEvent(QPaintEvent*) override;
@@ -75,6 +81,8 @@ private:
     int m_hoverBtn = 0;                // 0 none, 1 pin, 2 menu
     int m_health = 0;
     qint64 m_remindAt = 0;
+    QStringList m_tags;
+    bool m_hasNote = false, m_hasArchive = false, m_trashed = false;
     QString m_tag;
     QColor m_tagColor;
     QPointF m_pressPos;

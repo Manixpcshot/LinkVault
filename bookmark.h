@@ -33,6 +33,11 @@ struct Bookmark {
     QString redirectTo;          // final URL when health == HealthRedirect
     qint64  checkedAt = 0;       // last link check (secs)
     qint64  remindAt = 0;        // "read later" reminder (secs), 0 = none
+    // ---- v3.2 (optional in JSON) ----
+    QStringList tags;            // free-form labels, searched with tag:
+    QString     note;            // free-form user note, searched too
+    qint64      trashedAt = 0;   // >0 = in trash (hidden everywhere except the trash view)
+    QString     archivePath;     // offline copy of the page HTML on this machine
 
     QJsonObject toJson() const {
         QJsonObject o;
@@ -46,6 +51,14 @@ struct Bookmark {
         if (!redirectTo.isEmpty()) o["redirectTo"] = redirectTo;
         if (checkedAt) o["checkedAt"] = QString::number(checkedAt);
         if (remindAt) o["remindAt"] = QString::number(remindAt);
+        if (!tags.isEmpty()) {
+            QJsonArray ta;
+            for (const QString& t : tags) ta.append(t);
+            o["tags"] = ta;
+        }
+        if (!note.isEmpty()) o["note"] = note;
+        if (trashedAt) o["trashedAt"] = QString::number(trashedAt);
+        if (!archivePath.isEmpty()) o["archive"] = archivePath;
         return o;
     }
     static Bookmark fromJson(const QJsonObject& o) {
@@ -60,6 +73,13 @@ struct Bookmark {
         b.redirectTo = o["redirectTo"].toString();
         b.checkedAt = o["checkedAt"].toString().toLongLong();
         b.remindAt = o["remindAt"].toString().toLongLong();
+        for (const auto& t : o["tags"].toArray()) {
+            const QString tag = t.toString().trimmed();
+            if (!tag.isEmpty() && !b.tags.contains(tag)) b.tags << tag;
+        }
+        b.note = o["note"].toString();
+        b.trashedAt = o["trashedAt"].toString().toLongLong();
+        b.archivePath = o["archive"].toString();
         return b;
     }
 };
@@ -71,11 +91,13 @@ struct Collection {
     QString color;        // "#RRGGBB", empty = automatic (brand color of its first site)
     qint64  created = 0;
     qint64  modified = 0;
+    QString smartRule;    // v3.2: non-empty = smart collection, membership computed from the rule
 
     QJsonObject toJson() const {
         QJsonObject o;
         o["id"] = id; o["name"] = name; o["emoji"] = emoji; o["color"] = color;
         o["created"] = QString::number(created); o["modified"] = QString::number(modified);
+        if (!smartRule.isEmpty()) o["smartRule"] = smartRule;
         return o;
     }
     static Collection fromJson(const QJsonObject& o) {
@@ -83,6 +105,7 @@ struct Collection {
         c.id = o["id"].toString(); c.name = o["name"].toString(); c.emoji = o["emoji"].toString();
         c.color = o["color"].toString(); c.created = o["created"].toString().toLongLong();
         c.modified = o["modified"].toString().toLongLong();
+        c.smartRule = o["smartRule"].toString();
         return c;
     }
 };
@@ -94,6 +117,7 @@ inline QString dataDir() {
     return d;
 }
 inline QString thumbsDir()       { return dataDir() + "/thumbs"; }
+inline QString archiveDir()      { QDir().mkpath(dataDir() + "/archive"); return dataDir() + "/archive"; }
 inline QString dataFile()        { return dataDir() + "/bookmarks.json"; }
 // kept in separate files so bookmarks.json stays readable by older versions
 inline QString collectionsFile() { return dataDir() + "/collections.json"; }
@@ -128,6 +152,7 @@ inline QList<Bookmark> load() {
         if (b.id.isEmpty()) b.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
         if (!b.imagePath.isEmpty() && !QFile::exists(b.imagePath)) b.imagePath.clear();
         if (!b.iconPath.isEmpty() && !QFile::exists(b.iconPath)) b.iconPath.clear();
+        if (!b.archivePath.isEmpty() && !QFile::exists(b.archivePath)) b.archivePath.clear();
         out << b;
     }
     return out;

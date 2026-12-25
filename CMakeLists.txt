@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(LinkVault VERSION 3.1 LANGUAGES CXX)
+project(LinkVault VERSION 3.2 LANGUAGES CXX)
 if(WIN32)
     enable_language(RC)
 endif()
@@ -25,6 +25,8 @@ qt_add_executable(LinkVault WIN32 MACOSX_BUNDLE
     linkchecker.h linkchecker.cpp
     sync.h sync.cpp
     updater.h updater.cpp
+    crypto.h crypto.cpp
+    webdav.h webdav.cpp
 )
 if(WIN32)
     # exe icon. Built as a separate object lib WITHOUT Qt include dirs:

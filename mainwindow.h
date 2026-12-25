@@ -8,6 +8,7 @@
 #include "popups.h"
 #include "sync.h"
 #include "updater.h"
+#include "webdav.h"
 
 class QLabel;
 class QMenu;
@@ -41,6 +42,7 @@ public:
     Q_INVOKABLE void toggleFullScreen();
     void showQuickAdd();
     void showPalette();
+    void handleExternalAdd(const QString& url, const QString& title, const QString& collectionName = {});   // lv://add?... deep link
 
 protected:
     bool eventFilter(QObject* obj, QEvent* ev) override;
@@ -58,6 +60,11 @@ private:
     // view
     void refresh(bool animate);
     int matchScore(const Bookmark& b, const QStringList& tokens) const;
+    bool passesQuery(const Bookmark& b, const QStringList& normTokens) const;   // words + site:/tag:/is: operators
+    static QStringList queryWordTokens(const QStringList& normTokens);          // tokens minus operators
+    bool matchesSmartRule(const Bookmark& b, const QString& rule) const;        // smart-collection membership
+    bool isSmartCollection(const QString& id) const;
+    QString suggestedCollection(const QString& url, const QString& name) const;
     BookmarkCard* ensureCard(const Bookmark& b);
     void smoothScrollTo(int value);
     void showToast(const QString& text, int msec = 2200);
@@ -77,6 +84,14 @@ private:
     void onOpen(const QString& id);
     void onEdit(const QString& id);
     void onDelete(const QString& id);
+    void restoreBookmark(const QString& id);
+    void purgeBookmark(const QString& id);
+    void emptyTrash();
+    void editTags(const QString& id);
+    void showSimilar(const QString& id);
+    void openArchive(const QString& id);
+    void showStats();
+    void aiSummarize(const QString& id);
     void onCopy(const QString& id);
     void togglePin(const QString& id);
     void undoDelete();
@@ -92,7 +107,7 @@ private:
     // thumbnails (small queue so a big import doesn't open 100 connections)
     void startFetch(const QString& id);
     void pumpFetches();
-    void onFetched(const QString& id, const QString& cover, const QString& icon, const QString& title);
+    void onFetched(const QString& id, const QString& cover, const QString& icon, const QString& title, const QString& html);
 
     // collections
     void refreshCollections();
@@ -161,6 +176,7 @@ private:
     SegmentedControl* m_filter = nullptr;
     CollectionBar* m_colBar = nullptr;
     QPushButton* m_sortBtn = nullptr;
+    QPushButton* m_emptyTrashBtn = nullptr;
     QLabel* m_resultLabel = nullptr;
     QLabel* m_count = nullptr;
     QScrollArea* m_scroll = nullptr;
@@ -179,6 +195,10 @@ private:
     QProgressDialog* m_updateProgress = nullptr;
     QTimer* m_updateTimer = nullptr;
     SyncManager* m_sync = nullptr;
+    WebDavSync* m_webdav = nullptr;
+    QTimer* m_webdavTimer = nullptr;
+    QNetworkAccessManager* m_aiNam = nullptr;
+    bool m_aiBusy = false;
     GlobalHotkeys* m_hotkeys = nullptr;
     QuickAddPanel* m_quickAdd = nullptr;
     CommandPalette* m_palette = nullptr;
@@ -194,7 +214,7 @@ private:
     bool m_wasMaximized = false;  // state to return to when leaving full screen
     int m_themeMode = 0;          // 0 light, 1 dark, 2 follow system
     int m_sort = 0;               // 0 newest, 1 oldest, 2 name, 3 most opened, 4 recently opened
-    int m_filterMode = 0;         // 0 all, 1 pinned only, 2 links with problems
+    int m_filterMode = 0;         // 0 all, 1 pinned only, 2 problems, 3 trash
     QString m_collectionFilter;   // empty = all collections
     bool m_minimizeOnOpen = false;
     bool m_useClipboard = true;

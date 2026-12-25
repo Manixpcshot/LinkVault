@@ -4,6 +4,7 @@
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QKeySequenceEdit>
+#include <QLineEdit>
 #include <QLabel>
 #include <QPushButton>
 #include <QScrollArea>
@@ -129,6 +130,61 @@ SettingsPage::SettingsPage(QWidget* parent) : QWidget(parent) {
     m_syncDesc = addRow(body, "پوشه‌ی سینک",
                         "یه پوشه داخل OneDrive / Google Drive / Dropbox انتخاب کن تا لینک‌ها روی همه‌ی سیستم‌هات یکی باشن",
                         syncBtns);
+
+    // ---- WebDAV sync (v3.2) ----
+    cl->addWidget(makeCard("🌐  سینک WebDAV", &body));
+    auto* davBox = new QWidget;
+    auto* dv = new QVBoxLayout(davBox);
+    dv->setContentsMargins(0, 0, 0, 0);
+    dv->setSpacing(6);
+    m_webdavUrl = new QLineEdit;
+    m_webdavUrl->setPlaceholderText("https://dav.example.com/remote.php/dav/files/user/LinkVault/");
+    m_webdavUrl->setLayoutDirection(Qt::LeftToRight);
+    m_webdavUrl->setMinimumWidth(320);
+    m_webdavUser = new QLineEdit;
+    m_webdavUser->setPlaceholderText("نام کاربری");
+    m_webdavPass = new QLineEdit;
+    m_webdavPass->setPlaceholderText("رمز عبور (App Password)");
+    m_webdavPass->setEchoMode(QLineEdit::Password);
+    for (QLineEdit* e : {m_webdavUrl, m_webdavUser, m_webdavPass}) {
+        dv->addWidget(e);
+        connect(e, &QLineEdit::editingFinished, this, [this] {
+            if (!m_syncing) emit webdavSettingsChanged(m_webdavUrl->text().trimmed(),
+                                                       m_webdavUser->text().trimmed(),
+                                                       m_webdavPass->text());
+        });
+    }
+    m_webdavStatus = addRow(body, "WebDAV",
+        "سرور WebDAV خودت (Nextcloud و...) را بده؛ سینک روی اون انجام می‌شه و پوشه‌ی سینک محلی بی‌کار می‌مونه",
+        davBox);
+
+    // ---- AI (optional, user's own key) ----
+    cl->addWidget(makeCard("🤖  هوش مصنوعی (اختیاری)", &body));
+    auto* aiBox = new QWidget;
+    auto* av = new QVBoxLayout(aiBox);
+    av->setContentsMargins(0, 0, 0, 0);
+    av->setSpacing(6);
+    m_aiKey = new QLineEdit;
+    m_aiKey->setPlaceholderText("کلید API خودت (OpenAI-compatible)");
+    m_aiKey->setEchoMode(QLineEdit::Password);
+    m_aiKey->setLayoutDirection(Qt::LeftToRight);
+    m_aiBase = new QLineEdit;
+    m_aiBase->setPlaceholderText("https://api.openai.com/v1");
+    m_aiBase->setLayoutDirection(Qt::LeftToRight);
+    m_aiModel = new QLineEdit;
+    m_aiModel->setPlaceholderText("gpt-4o-mini");
+    m_aiModel->setLayoutDirection(Qt::LeftToRight);
+    for (QLineEdit* e : {m_aiKey, m_aiBase, m_aiModel}) {
+        av->addWidget(e);
+        connect(e, &QLineEdit::editingFinished, this, [this] {
+            if (!m_syncing) emit aiSettingsChanged(m_aiKey->text().trimmed(),
+                                                   m_aiBase->text().trimmed(),
+                                                   m_aiModel->text().trimmed());
+        });
+    }
+    addRow(body, "کلید API",
+           "با کلید خودت، از متن صفحه خلاصه و تگ پیشنهاد می‌گیرم (روی کارت: «خلاصه و تگ با AI»). چیزی بدون کلید فرستاده نمی‌شه.",
+           aiBox);
 
     // ---- updates ----
     cl->addWidget(makeCard("🔄  به‌روزرسانی", &body));
@@ -276,6 +332,15 @@ void SettingsPage::sync(const SettingsState& s) {
     if (m_stats) m_stats->setText(QString("%1 لینک ذخیره شده  ·  %2 سنجاق‌شده").arg(s.total).arg(s.pinned));
     if (m_about && !s.appVersion.isEmpty())
         m_about->setText(QString("LinkVault %1  ·  ساخته شده با C++ و Qt 6").arg(s.appVersion));
+    if (m_webdavUrl) m_webdavUrl->setText(s.webdavUrl);
+    if (m_webdavUser) m_webdavUser->setText(s.webdavUser);
+    if (m_webdavPass) m_webdavPass->setText(s.webdavPass);
+    if (m_webdavStatus) m_webdavStatus->setText(
+        s.webdavUrl.isEmpty() ? QString("خالی بذار تا WebDAV خاموش بمونه و سینک پوشه‌ای کار کنه")
+                              : QString("فعاله: %1").arg(s.webdavUrl));
+    if (m_aiKey) m_aiKey->setText(s.aiApiKey);
+    if (m_aiBase) m_aiBase->setText(s.aiApiBase);
+    if (m_aiModel) m_aiModel->setText(s.aiApiModel);
     setLinkStatus(s.linkStatus);
     setUpdateStatus(s.updateStatus);
     setSyncStatus(s.syncFolder, s.syncStatus);
@@ -305,5 +370,6 @@ void SettingsPage::setSyncStatus(const QString& folder, const QString& status) {
     m_syncNow->setVisible(on);
     m_syncChoose->setText(on ? "📁  تغییر پوشه" : "📁  انتخاب پوشه");
     if (on) m_syncDesc->setText(QString("%1\n%2").arg(folder, status));
+    else if (!status.isEmpty()) m_syncDesc->setText("سینک پوشه‌ای خاموشه، WebDAV وصله:\n" + status);
     else m_syncDesc->setText("یه پوشه داخل OneDrive / Google Drive / Dropbox انتخاب کن تا لینک‌ها روی همه‌ی سیستم‌هات یکی باشن");
 }
