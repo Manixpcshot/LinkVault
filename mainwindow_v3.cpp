@@ -1,4 +1,4 @@
-// LinkVault 3.0 features for MainWindow: collections, link health, reminders, tray,
+// LinkVault v3 features for MainWindow: collections, link health, reminders, tray,
 // global hotkeys + Quick Add + Command Palette, Mica-style material and folder sync.
 #include "mainwindow.h"
 #include "autostart.h"
@@ -21,6 +21,7 @@
 #include <QFileDialog>
 #include <QMenu>
 #include <QMessageBox>
+#include <QProgressDialog>
 #include <QPainter>
 #include <QPixmap>
 #include <QIcon>
@@ -112,6 +113,9 @@ SettingsState MainWindow::settingsState() const {
     s.micaSupported = micaSupported();
     s.closeToTray = m_closeToTray;
     s.linkCheck = m_linkCheck;
+    s.autoUpdate = m_autoUpdate;
+    s.appVersion = UpdateChecker::currentVersion();
+    s.updateStatus = m_updateStatus;
     s.hotkeysSupported = GlobalHotkeys::isSupported();
     s.quickAddKey = m_quickKey;
     s.paletteKey = m_paletteKey;
@@ -451,6 +455,7 @@ void MainWindow::setupTray() {
     m_trayMenu->addAction("🔖  باز کردن LinkVault", this, [this] { bringToFront(); });
     m_trayMenu->addAction("⚡  افزودن سریع", this, [this] { showQuickAdd(); });
     m_trayMenu->addAction("🔍  جستجوی سریع", this, [this] { showPalette(); });
+    m_trayMenu->addAction("🔄  بررسی به‌روزرسانی", this, [this] { checkForUpdates(true); });
     m_trayMenu->addSeparator();
     m_trayMenu->addAction("⏻  خروج", this, [this] { quitApp(); });
     m_tray->setContextMenu(m_trayMenu);
@@ -458,6 +463,12 @@ void MainWindow::setupTray() {
         if (r == QSystemTrayIcon::Trigger || r == QSystemTrayIcon::DoubleClick) bringToFront();
     });
     connect(m_tray, &QSystemTrayIcon::messageClicked, this, [this] {
+        if (m_updatePromptPending) {           // update balloon was clicked: prompt now
+            m_updatePromptPending = false;
+            bringToFront();
+            promptUpdate();
+            return;
+        }
         if (!m_lastNotified.isEmpty() && indexOf(m_lastNotified) >= 0) onOpen(m_lastNotified);
     });
     m_tray->show();
@@ -516,6 +527,7 @@ QList<PaletteItem> MainWindow::paletteQuery(const QString& text) {
             {"check", "🔍", "بررسی سلامت همه‌ی لینک‌ها", ""},
             {"problems", "⚠️", "نمایش لینک‌های مشکل‌دار", ""},
             {"sync", "☁️", "سینک الان", ""},
+            {"update", "🔄", "بررسی به‌روزرسانی", ""},
             {"export", "⬆", "خروجی گرفتن (پشتیبان)", ""},
             {"folder", "📂", "باز کردن پوشه‌ی داده‌ها", ""},
             {"quit", "⏻", "خروج از برنامه", ""},
@@ -628,7 +640,8 @@ void MainWindow::onPaletteActivated(const PaletteItem& item, bool copyOnly) {
         if (m_sync->readRemote(remote)) mergeRemote(remote);
         m_sync->writeNow();
         showToast("☁️  سینک انجام شد");
-    } else if (k == "export") { bringToFront(); exportData(); }
+    } else if (k == "update") { bringToFront(); checkForUpdates(true); }
+    else if (k == "export") { bringToFront(); exportData(); }
     else if (k == "folder") { QDesktopServices::openUrl(QUrl::fromLocalFile(Storage::dataDir())); }
     else if (k == "quit") { quitApp(); }
 }
@@ -761,4 +774,108 @@ void MainWindow::mergeRemote(const SyncData& d) {
     m_sync->schedule();
     if (!m_firstShow) showToast("☁️  لینک‌ها از یه دستگاه دیگه به‌روز شدن", 2600);
     for (const auto& id : std::as_const(toFetch)) startFetch(id);
+}
+
+// ============================== auto-update ==============================
+// Contract: RELEASING.md (tag vX.Y on GitHub, Setup + portable assets).
+// Checks are silent unless the user asked (button / palette / tray).
+
+void MainWindow::checkForUpdates(bool manual) {
+    if (!m_updater || m_updater->isChecking()) return;
+    if (!manual) {
+        if (!m_autoUpdate) return;
+        if (QDateTime::currentSecsSinceEpoch() - m_updateLastCheck <= 20LL * 3600) return;  // at most daily
+    }
+    if (manual) {
+        if (!isVisible()) bringToFront();
+        setUpdateStatus(QStringLiteral("در حال بررسی..."));
+    }
+    m_updater->check(manual);
+}
+
+void MainWindow::setUpdateStatus(const QString& text) {
+    m_updateStatus = text;
+    if (m_settings) m_settings->setUpdateStatus(text);
+}
+
+QString MainWindow::updateStatusText() const {
+    const QString cur = UpdateChecker::currentVersion();
+    if (m_updater && m_updater->lastUpdate().isValid())
+        return QStringLiteral("✨ نسخهٔ %1 آماده‌ست (نسفهٔ فعلی: %2)").arg(m_updater->lastUpdate().version, cur);
+    if (m_updateLastCheck > 0) {
+        const QString when = QDateTime::fromSecsSinceEpoch(m_updateLastCheck).toString(QStringLiteral("yyyy/MM/dd  HH:mm"));
+        return QStringLiteral("به‌روزی ✓  ·  نسخهٔ %1  ·  آخرین بررسی: %2").arg(cur, when);
+    }
+    return QStringLiteral("نسخهٔ فعلی: %1  ·  هنوز بررسی نشده").arg(cur);
+}
+
+// Small markdown cleanup so release notes read fine inside a message box.
+static QString plainNotes(QString s) {
+    s.replace(QLatin1String("**"), QStringLiteral(""));
+    s.replace(QLatin1String("__"), QStringLiteral(""));
+    s.replace(QLatin1String("`"), QStringLiteral(""));
+    QString out;
+    const QStringList lines = s.split('\n');
+    for (QString line : lines) {
+        line = line.trimmed();
+        while (line.startsWith('#') || line.startsWith('-') || line.startsWith('*')) line = line.mid(1).trimmed();
+        if (!line.isEmpty()) out += line + '\n';
+        if (out.size() > 700) break;
+    }
+    return out.trimmed();
+}
+
+void MainWindow::promptUpdate() {
+    if (!m_updater || !m_updater->lastUpdate().isValid()) return;
+    const UpdateInfo info = m_updater->lastUpdate();
+    bringToFront();
+
+    QMessageBox box(this);
+    box.setWindowTitle(QStringLiteral("به‌روزرسانی جدید"));
+    box.setIcon(QMessageBox::Information);
+    QString text = QStringLiteral("نسخهٔ <b>%1</b> منتشر شده (نسخهٔ فعلی %2).")
+                       .arg(info.version, UpdateChecker::currentVersion());
+    const QString notes = plainNotes(info.notes);
+    if (!notes.isEmpty()) text += QStringLiteral("<br><br>%1").arg(notes.toHtmlEscaped().replace(QLatin1String("\n"), QStringLiteral("<br>")));
+    box.setText(text);
+    box.setTextFormat(Qt::RichText);
+
+    QPushButton* pageBtn = nullptr;
+    QPushButton* laterBtn = nullptr;
+    QPushButton* installBtn = nullptr;
+    if (!info.setupUrl.isEmpty())
+        installBtn = box.addButton(QStringLiteral("⬇  دانلود و نصب"), QMessageBox::AcceptRole);
+    else
+        pageBtn = box.addButton(QStringLiteral("مشاهده در گیت‌هاب"), QMessageBox::AcceptRole);
+    if (installBtn && !info.pageUrl.isEmpty())
+        pageBtn = box.addButton(QStringLiteral("صفحهٔ انتشار"), QMessageBox::ActionRole);
+    laterBtn = box.addButton(QStringLiteral("بعداً یادآوری کن"), QMessageBox::RejectRole);
+    box.setDefaultButton(installBtn ? installBtn : (pageBtn ? pageBtn : laterBtn));
+    box.exec();
+
+    if (installBtn && box.clickedButton() == installBtn) {
+        startUpdateDownload();
+    } else if (pageBtn && box.clickedButton() == pageBtn) {
+        QDesktopServices::openUrl(QUrl(info.pageUrl));
+    } else if (laterBtn && box.clickedButton() == laterBtn) {
+        QSettings().setValue("updateSkippedVersion", info.version);   // quiet until a newer one exists
+    }
+}
+
+void MainWindow::startUpdateDownload() {
+    if (!m_updater || m_updater->lastUpdate().setupUrl.isEmpty()) return;
+    if (m_updateProgress) return;
+    m_updateProgress = new QProgressDialog(QStringLiteral("در حال دانلود به‌روزرسانی..."), QStringLiteral("لغو"), 0, 0, this);
+    m_updateProgress->setWindowTitle(QStringLiteral("به‌روزرسانی LinkVault"));
+    m_updateProgress->setWindowModality(Qt::WindowModal);
+    m_updateProgress->setAutoClose(false);
+    m_updateProgress->setAutoReset(false);
+    connect(m_updateProgress, &QProgressDialog::canceled, this, [this] {
+        auto* dlg = m_updateProgress;            // tidy up now; the abort itself lands in finished()
+        m_updateProgress = nullptr;
+        if (dlg) { dlg->close(); dlg->deleteLater(); }
+        m_updater->cancelDownload();
+    });
+    m_updateProgress->show();
+    m_updater->downloadSetup(m_updater->lastUpdate());
 }

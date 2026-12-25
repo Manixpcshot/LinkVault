@@ -5,11 +5,13 @@
 #include <QLocalSocket>
 #include <QSettings>
 #include "mainwindow.h"
+#include "updater.h"
 #include "autostart.h"
 
 int main(int argc, char** argv) {
     QApplication app(argc, argv);
     app.setApplicationName("LinkVault");
+    app.setApplicationVersion(UpdateChecker::currentVersion());
     app.setOrganizationName("LinkVault");
     app.setWindowIcon(QIcon(":/icon.png"));
     app.setLayoutDirection(Qt::RightToLeft);

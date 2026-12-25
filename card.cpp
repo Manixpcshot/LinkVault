@@ -126,8 +126,8 @@ QImage shadowImage(bool dark, bool hover, qreal dpr) {
         p.scale(dpr, dpr);
         p.setPen(Qt::NoPen);
         p.setBrush(Qt::black);
-        const qreal dy = hover ? 9 : 4;
-        const qreal lift = hover ? -5 : 0;
+        const qreal dy = hover ? 7 : 4;
+        const qreal lift = hover ? -4 : 0;
         p.drawRoundedRect(QRectF(BookmarkCard::kMargin + 6, BookmarkCard::kMargin + lift + dy,
                                  BookmarkCard::kInnerW - 12, BookmarkCard::kInnerH - 8), 18, 18);
     }
@@ -137,8 +137,8 @@ QImage shadowImage(bool dark, bool hover, qreal dpr) {
         const QRgb* line = reinterpret_cast<const QRgb*>(img.constScanLine(y));
         for (int x = 0; x < w; ++x) alpha[size_t(y) * w + x] = qAlpha(line[x]);
     }
-    boxBlurAlpha(alpha, w, h, int((hover ? 7 : 5) * dpr));
-    const QColor col = dark ? QColor(0, 0, 0, hover ? 190 : 140) : QColor(60, 40, 150, hover ? 85 : 42);
+    boxBlurAlpha(alpha, w, h, int((hover ? 8 : 5) * dpr));
+    const QColor col = dark ? QColor(0, 0, 0, hover ? 165 : 120) : QColor(60, 40, 150, hover ? 68 : 34);
     for (int y = 0; y < h; ++y) {
         QRgb* line = reinterpret_cast<QRgb*>(img.scanLine(y));
         for (int x = 0; x < w; ++x) {
@@ -179,10 +179,10 @@ BookmarkCard::BookmarkCard(const Bookmark& b, bool dark, QWidget* parent)
     setMouseTracking(true);
     setCursor(Qt::PointingHandCursor);
 
-    m_anim = makeAnim(this, &m_hover, 280, Theme::easeOut());
-    m_appearAnim = makeAnim(this, &m_appear, 560, Theme::easeOut());
-    m_pressAnim = makeAnim(this, &m_press, 140, Theme::easeOut());
-    m_pinAnim = makeAnim(this, &m_pinT, 460, Theme::easeSpring(1.35));
+    m_anim = makeAnim(this, &m_hover, Theme::Motion::kNormal, Theme::easeOut());
+    m_appearAnim = makeAnim(this, &m_appear, Theme::Motion::kCardIn, Theme::easeOut());
+    m_pressAnim = makeAnim(this, &m_press, Theme::Motion::kMicro, Theme::easeOut());
+    m_pinAnim = makeAnim(this, &m_pinT, Theme::Motion::kSpring, Theme::easeSpring());
 
     m_timer = new QTimer(this);
     m_timer->setTimerType(Qt::PreciseTimer);
@@ -215,7 +215,7 @@ void BookmarkCard::setBookmark(const Bookmark& b) {
 
     if (b.pinned != m_pinned || !m_initialized) {
         m_pinned = b.pinned;
-        if (m_initialized && isVisible()) runAnim(m_pinAnim, m_pinT, m_pinned ? 1.0 : 0.0, 460);
+        if (m_initialized && isVisible()) runAnim(m_pinAnim, m_pinT, m_pinned ? 1.0 : 0.0, Theme::Motion::kSpring);
         else m_pinT = m_pinned ? 1 : 0;
     }
 
@@ -271,7 +271,7 @@ void BookmarkCard::playAppear(int delayMs) {
     m_appear = 0;
     update();
     QTimer::singleShot(delayMs, this, [this] {
-        if (!m_removing) runAnim(m_appearAnim, 0.0, 1.0, 560);
+        if (!m_removing) runAnim(m_appearAnim, 0.0, 1.0, Theme::Motion::kCardIn);
     });
 }
 
@@ -280,7 +280,7 @@ void BookmarkCard::playRemove(std::function<void()> done) {
     m_appearAnim->stop();
     if (!Theme::animations()) { done(); return; }
     auto* a = new QVariantAnimation(this);
-    a->setDuration(260);
+    a->setDuration(300);
     a->setEasingCurve(Theme::easeIn());
     a->setStartValue(m_appear);
     a->setEndValue(0.0);
@@ -289,10 +289,10 @@ void BookmarkCard::playRemove(std::function<void()> done) {
     a->start(QAbstractAnimation::DeleteWhenStopped);
 }
 
-void BookmarkCard::enterEvent(QEnterEvent* e) { runAnim(m_anim, m_hover, 1.0, 280); QWidget::enterEvent(e); }
+void BookmarkCard::enterEvent(QEnterEvent* e) { runAnim(m_anim, m_hover, 1.0, Theme::Motion::kNormal); QWidget::enterEvent(e); }
 void BookmarkCard::leaveEvent(QEvent* e) {
-    runAnim(m_anim, m_hover, 0.0, 340);                 // leave a bit slower than enter = softer
-    if (m_press > 0) runAnim(m_pressAnim, m_press, 0.0, 220);
+    runAnim(m_anim, m_hover, 0.0, 420);                 // leave a bit slower than enter = softer
+    if (m_press > 0) runAnim(m_pressAnim, m_press, 0.0, 240);
     m_hoverBtn = 0;
     QWidget::leaveEvent(e);
 }
@@ -341,9 +341,9 @@ void BookmarkCard::paintEvent(QPaintEvent*) {
     p.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform | QPainter::TextAntialiasing);
 
     // appear / press transform: fade + rise + scale
-    const qreal s = (0.95 + 0.05 * a) * (1.0 - 0.03 * m_press);
+    const qreal s = (0.97 + 0.03 * a) * (1.0 - 0.018 * m_press);
     const QPointF ctr = QRectF(rect()).center();
-    p.translate(ctr.x(), ctr.y() + (1.0 - a) * 12);
+    p.translate(ctr.x(), ctr.y() + (1.0 - a) * 8);
     p.scale(s, s);
     p.translate(-ctr.x(), -ctr.y());
 
@@ -447,7 +447,7 @@ void BookmarkCard::paintEvent(QPaintEvent*) {
     const qreal pinT = qBound<qreal>(0, m_pinT, 1);
     const qreal pinVis = qMax(t, pinT);
     if (pinVis > 0.01) {
-        const qreal pop = 1.0 + 0.6 * m_pinT * (1.0 - m_pinT);       // bounce while toggling
+        const qreal pop = 1.0 + 0.35 * m_pinT * (1.0 - m_pinT);       // bounce while toggling
         QRectF pr(0, 0, 32 * pop, 32 * pop);
         pr.moveCenter(m_pinRect.center());
         p.setOpacity(a * pinVis);
@@ -489,7 +489,7 @@ void BookmarkCard::paintEvent(QPaintEvent*) {
 
 void BookmarkCard::paintMedia(QPainter& p, const QRectF& img, qreal t) {
     if (!m_cover.isNull()) {
-        const qreal z = 1.0 + 0.06 * t;                 // gentle zoom on hover
+        const qreal z = 1.0 + 0.04 * t;                 // gentle zoom on hover
         QRectF tr(0, 0, img.width() * z, img.height() * z);
         tr.moveCenter(img.center());
         p.drawImage(tr, m_cover);
@@ -604,14 +604,14 @@ void BookmarkCard::mouseMoveEvent(QMouseEvent* e) {
 void BookmarkCard::mousePressEvent(QMouseEvent* e) {
     m_pressed = (e->button() == Qt::LeftButton) && !m_removing;
     m_pressPos = e->position();
-    if (m_pressed) runAnim(m_pressAnim, m_press, 1.0, 110);
+    if (m_pressed) runAnim(m_pressAnim, m_press, 1.0, Theme::Motion::kMicro);
     QWidget::mousePressEvent(e);
 }
 
 void BookmarkCard::mouseReleaseEvent(QMouseEvent* e) {
     if (e->button() != Qt::LeftButton || !m_pressed || m_removing) { QWidget::mouseReleaseEvent(e); return; }
     m_pressed = false;
-    runAnim(m_pressAnim, m_press, 0.0, 220);
+    runAnim(m_pressAnim, m_press, 0.0, 240);
     const QPointF pos = e->position();
     if (m_pinRect.adjusted(-4, -4, 4, 4).contains(pos)) { emit pinToggleRequested(m_id); return; }
     if (m_menuRect.adjusted(-4, -4, 4, 4).contains(pos)) {
@@ -674,8 +674,8 @@ AddCard::AddCard(bool dark, QWidget* parent) : QWidget(parent), m_dark(dark) {
     setAttribute(Qt::WA_Hover);
     setCursor(Qt::PointingHandCursor);
     setToolTip("افزودن سایت جدید (Ctrl+N)");
-    m_anim = makeAnim(this, &m_hover, 280, Theme::easeOut());
-    m_appearAnim = makeAnim(this, &m_appear, 560, Theme::easeOut());
+    m_anim = makeAnim(this, &m_hover, Theme::Motion::kNormal, Theme::easeOut());
+    m_appearAnim = makeAnim(this, &m_appear, Theme::Motion::kCardIn, Theme::easeOut());
 }
 
 void AddCard::playAppear(int delayMs) {
@@ -683,11 +683,11 @@ void AddCard::playAppear(int delayMs) {
     if (!Theme::animations()) { m_appear = 1; update(); return; }
     m_appear = 0;
     update();
-    QTimer::singleShot(delayMs, this, [this] { runAnim(m_appearAnim, 0.0, 1.0, 560); });
+    QTimer::singleShot(delayMs, this, [this] { runAnim(m_appearAnim, 0.0, 1.0, Theme::Motion::kCardIn); });
 }
 
-void AddCard::enterEvent(QEnterEvent* e) { runAnim(m_anim, m_hover, 1.0, 280); QWidget::enterEvent(e); }
-void AddCard::leaveEvent(QEvent* e)      { runAnim(m_anim, m_hover, 0.0, 340); QWidget::leaveEvent(e); }
+void AddCard::enterEvent(QEnterEvent* e) { runAnim(m_anim, m_hover, 1.0, Theme::Motion::kNormal); QWidget::enterEvent(e); }
+void AddCard::leaveEvent(QEvent* e)      { runAnim(m_anim, m_hover, 0.0, 420); QWidget::leaveEvent(e); }
 
 void AddCard::mouseReleaseEvent(QMouseEvent* e) {
     if (e->button() == Qt::LeftButton && rect().contains(e->position().toPoint())) emit clicked();
@@ -702,8 +702,8 @@ void AddCard::paintEvent(QPaintEvent*) {
     p.setRenderHints(QPainter::Antialiasing | QPainter::TextAntialiasing);
     p.setOpacity(a);
     const QPointF ctr = QRectF(rect()).center();
-    const qreal s = 0.95 + 0.05 * a;
-    p.translate(ctr.x(), ctr.y() + (1.0 - a) * 12);
+    const qreal s = 0.97 + 0.03 * a;
+    p.translate(ctr.x(), ctr.y() + (1.0 - a) * 8);
     p.scale(s, s);
     p.translate(-ctr.x(), -ctr.y());
 
@@ -718,7 +718,7 @@ void AddCard::paintEvent(QPaintEvent*) {
     p.setBrush(fill);
     p.drawRoundedRect(card, 18, 18);
 
-    const qreal d = 58 * (1 + 0.08 * t);
+    const qreal d = 58 * (1 + 0.05 * t);
     QRectF circle(0, 0, d, d);
     circle.moveCenter(card.center() + QPointF(0, -22));
     QLinearGradient g(circle.topLeft(), circle.bottomRight());

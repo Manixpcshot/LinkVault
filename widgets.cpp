@@ -47,13 +47,13 @@ ToggleSwitch::ToggleSwitch(QWidget* parent) : QAbstractButton(parent) {
     setCheckable(true);
     setCursor(Qt::PointingHandCursor);
     setFixedSize(sizeHint());
-    m_anim = makeAnim(this, 320, Theme::easeSpring(1.2));
-    m_hoverAnim = makeAnim(this, 200, Theme::easeOut());
+    m_anim = makeAnim(this, Theme::Motion::kNormal, Theme::easeSpring());
+    m_hoverAnim = makeAnim(this, Theme::Motion::kFast, Theme::easeOut());
     connect(m_anim, &QVariantAnimation::valueChanged, this, [this](const QVariant& v) { m_pos = v.toReal(); update(); });
     connect(m_hoverAnim, &QVariantAnimation::valueChanged, this, [this](const QVariant& v) { m_hover = v.toReal(); update(); });
     connect(this, &QAbstractButton::toggled, this, [this](bool on) {
         if (!isVisible()) { m_pos = on ? 1 : 0; update(); return; }
-        runTo(m_anim, m_pos, on ? 1.0 : 0.0, 320);
+        runTo(m_anim, m_pos, on ? 1.0 : 0.0, Theme::Motion::kNormal);
     });
 }
 
@@ -61,8 +61,8 @@ void ToggleSwitch::showEvent(QShowEvent* e) {
     if (m_anim->state() != QAbstractAnimation::Running) m_pos = isChecked() ? 1 : 0;
     QAbstractButton::showEvent(e);
 }
-void ToggleSwitch::enterEvent(QEnterEvent* e) { runTo(m_hoverAnim, m_hover, 1, 200); QAbstractButton::enterEvent(e); }
-void ToggleSwitch::leaveEvent(QEvent* e)      { runTo(m_hoverAnim, m_hover, 0, 260); QAbstractButton::leaveEvent(e); }
+void ToggleSwitch::enterEvent(QEnterEvent* e) { runTo(m_hoverAnim, m_hover, 1, Theme::Motion::kFast); QAbstractButton::enterEvent(e); }
+void ToggleSwitch::leaveEvent(QEvent* e)      { runTo(m_hoverAnim, m_hover, 0, 300); QAbstractButton::leaveEvent(e); }
 
 void ToggleSwitch::paintEvent(QPaintEvent*) {
     const auto c = Theme::colors();
@@ -95,7 +95,7 @@ SegmentedControl::SegmentedControl(const QStringList& items, QWidget* parent) : 
     setCursor(Qt::PointingHandCursor);
     setMouseTracking(true);
     setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-    m_anim = makeAnim(this, 380, Theme::easeSpring(1.1));
+    m_anim = makeAnim(this, Theme::Motion::kEnter, Theme::easeSpring());
     connect(m_anim, &QVariantAnimation::valueChanged, this, [this](const QVariant& v) { m_pos = v.toReal(); update(); });
 }
 
@@ -117,7 +117,7 @@ void SegmentedControl::setItemText(int i, const QString& t) {
 void SegmentedControl::setCurrent(int i, bool animate) {
     if (i < 0 || i >= m_items.size()) return;
     m_cur = i;
-    if (animate && isVisible() && Theme::animations()) runTo(m_anim, m_pos, i, 340);
+    if (animate && isVisible() && Theme::animations()) runTo(m_anim, m_pos, i, 420);
     else { m_anim->stop(); m_pos = i; update(); }
 }
 
@@ -202,7 +202,7 @@ SearchBox::SearchBox(QWidget* parent) : QLineEdit(parent) {
     setObjectName("search");
     setClearButtonEnabled(true);
     m_icon = addAction(searchIcon(Theme::colors().muted), QLineEdit::LeadingPosition);
-    m_anim = makeAnim(this, 360, Theme::easeOut());
+    m_anim = makeAnim(this, 420, Theme::easeOut());
     connect(m_anim, &QVariantAnimation::valueChanged, this, [this](const QVariant& v) { setFixedWidth(qRound(v.toReal())); });
     setFixedWidth(m_normal);
 }
@@ -232,7 +232,7 @@ Toast::Toast(QWidget* parent) : QWidget(parent) {
     setAttribute(Qt::WA_TranslucentBackground);
     hide();
     parent->installEventFilter(this);
-    m_showAnim = makeAnim(this, 360, Theme::easeOut());
+    m_showAnim = makeAnim(this, 420, Theme::easeOut());
     connect(m_showAnim, &QVariantAnimation::valueChanged, this, [this](const QVariant& v) {
         m_show = v.toReal(); reposition(); update();
     });
@@ -254,7 +254,7 @@ void Toast::showMessage(const QString& text, const QString& action, int msec) {
     show();
     raise();
     m_showAnim->setEasingCurve(Theme::easeOut());
-    runTo(m_showAnim, m_show, 1.0, 360);
+    runTo(m_showAnim, m_show, 1.0, 420);
     m_life = 1;
     m_lifeAnim->setDuration(msec);
     m_lifeAnim->setStartValue(1.0);
@@ -266,7 +266,7 @@ void Toast::dismiss() {
     m_lifeAnim->stop();
     if (!isVisible()) return;
     m_showAnim->setEasingCurve(Theme::easeIn());
-    runTo(m_showAnim, m_show, 0.0, 220);
+    runTo(m_showAnim, m_show, 0.0, 260);
 }
 
 void Toast::reposition() {
@@ -364,10 +364,10 @@ protected:
         const qreal w = width(), t = m_t;
         // outgoing page: drifts a little and fades out quickly
         p.setOpacity(qBound<qreal>(0, 1.0 - t * 1.6, 1));
-        p.drawPixmap(QPointF(-m_sign * w * 0.18 * t, 0), m_from);
+        p.drawPixmap(QPointF(-m_sign * w * 0.12 * t, 0), m_from);
         // incoming page: slides in from 30% away and fades in
         p.setOpacity(qBound<qreal>(0, t * 1.4, 1));
-        p.drawPixmap(QPointF(m_sign * w * 0.30 * (1.0 - t), 0), m_to);
+        p.drawPixmap(QPointF(m_sign * w * 0.22 * (1.0 - t), 0), m_to);
     }
 private:
     QPixmap m_from, m_to;
@@ -434,7 +434,7 @@ void SlideStack::slideTo(int index) {
     m_overlay = ov;
 
     auto* an = new QVariantAnimation(this);
-    an->setDuration(460);
+    an->setDuration(Theme::Motion::kPage);
     an->setEasingCurve(Theme::easeOut());
     an->setStartValue(0.0);
     an->setEndValue(1.0);
@@ -506,7 +506,7 @@ void CardGrid::moveAnimated(QWidget* w, const QPoint& target) {
     if (a && a->state() == QAbstractAnimation::Running && a->endValue().toPoint() == target) return;
     if (a) a->stop();
     auto* an = new QPropertyAnimation(w, "pos", w);
-    an->setDuration(520);
+    an->setDuration(620);
     an->setEasingCurve(Theme::easeOut());
     an->setStartValue(w->pos());
     an->setEndValue(target);
@@ -550,7 +550,7 @@ void CardGrid::layoutItems(bool animate) {
             w->move(target);
             w->show();
             if (w->metaObject()->indexOfMethod("playAppear(int)") >= 0)
-                QMetaObject::invokeMethod(w, "playAppear", Q_ARG(int, animate ? qMin(order, 14) * 28 : 0));
+                QMetaObject::invokeMethod(w, "playAppear", Q_ARG(int, animate ? qMin(order, 14) * 24 : 0));
         }
         ++order;
     }
@@ -570,9 +570,9 @@ CollectionBar::CollectionBar(QWidget* parent) : QWidget(parent) {
     setMouseTracking(true);
     setFixedHeight(42);
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    m_indAnim = makeAnim(this, 420, Theme::easeOut());
+    m_indAnim = makeAnim(this, 480, Theme::easeOut());
     connect(m_indAnim, &QVariantAnimation::valueChanged, this, [this](const QVariant& v) { m_indT = v.toReal(); update(); });
-    m_scrollAnim = makeAnim(this, 320, Theme::easeOut());
+    m_scrollAnim = makeAnim(this, 380, Theme::easeOut());
     connect(m_scrollAnim, &QVariantAnimation::valueChanged, this, [this](const QVariant& v) { m_scroll = v.toReal(); update(); });
 }
 

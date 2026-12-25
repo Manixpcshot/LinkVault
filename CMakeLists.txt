@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(LinkVault VERSION 3.0 LANGUAGES CXX)
+project(LinkVault VERSION 3.1 LANGUAGES CXX)
 if(WIN32)
     enable_language(RC)
 endif()
@@ -24,6 +24,7 @@ qt_add_executable(LinkVault WIN32 MACOSX_BUNDLE
     popups.h popups.cpp
     linkchecker.h linkchecker.cpp
     sync.h sync.cpp
+    updater.h updater.cpp
 )
 if(WIN32)
     # exe icon. Built as a separate object lib WITHOUT Qt include dirs:
@@ -33,6 +34,8 @@ if(WIN32)
 endif()
 
 qt_add_resources(LinkVault "assets" PREFIX "/" FILES icon.png)
+# Single source of truth for the version: the auto-updater (updater.cpp) reads it.
+target_compile_definitions(LinkVault PRIVATE LINKVAULT_VERSION="${PROJECT_VERSION}")
 target_link_libraries(LinkVault PRIVATE Qt6::Widgets Qt6::Network)
 if(WIN32)
     target_link_libraries(LinkVault PRIVATE dwmapi)   # rounded corners on Windows 11

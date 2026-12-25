@@ -1,4 +1,5 @@
 #include "titlebar.h"
+#include "theme.h"
 #include <QEnterEvent>
 #include <QHBoxLayout>
 #include <QMouseEvent>
@@ -29,8 +30,8 @@ WindowButton::WindowButton(Kind kind, QWidget* parent) : QAbstractButton(parent)
     setFocusPolicy(Qt::NoFocus);
     setToolTip(kind == Minimize ? "کوچک کردن" : kind == Maximize ? "بزرگ کردن" : "بستن");
     m_anim = new QVariantAnimation(this);
-    m_anim->setDuration(180);
-    m_anim->setEasingCurve(QEasingCurve::OutCubic);
+    m_anim->setDuration(Theme::Motion::scaled(Theme::Motion::kFast));
+    m_anim->setEasingCurve(Theme::easeOut());
     connect(m_anim, &QVariantAnimation::valueChanged, this, [this](const QVariant& v) {
         m_hover = v.toReal();
         update();
@@ -38,12 +39,12 @@ WindowButton::WindowButton(Kind kind, QWidget* parent) : QAbstractButton(parent)
 }
 
 void WindowButton::enterEvent(QEnterEvent* e) {
-    m_anim->stop(); m_anim->setStartValue(m_hover); m_anim->setEndValue(1.0); m_anim->start();
+    m_anim->stop(); m_anim->setDuration(Theme::Motion::scaled(Theme::Motion::kFast)); m_anim->setStartValue(m_hover); m_anim->setEndValue(1.0); m_anim->start();
     QAbstractButton::enterEvent(e);
 }
 void WindowButton::leaveEvent(QEvent* e) {
     if (m_ncHover) { QAbstractButton::leaveEvent(e); return; }   // Windows owns the hover now
-    m_anim->stop(); m_anim->setStartValue(m_hover); m_anim->setEndValue(0.0); m_anim->start();
+    m_anim->stop(); m_anim->setDuration(Theme::Motion::scaled(Theme::Motion::kFast)); m_anim->setStartValue(m_hover); m_anim->setEndValue(0.0); m_anim->start();
     QAbstractButton::leaveEvent(e);
 }
 
@@ -51,7 +52,7 @@ void WindowButton::setNcHover(bool h) {
     if (h == m_ncHover) return;
     m_ncHover = h;
     if (!h) m_ncDown = false;
-    m_anim->stop(); m_anim->setStartValue(m_hover); m_anim->setEndValue(h ? 1.0 : 0.0); m_anim->start();
+    m_anim->stop(); m_anim->setDuration(Theme::Motion::scaled(Theme::Motion::kFast)); m_anim->setStartValue(m_hover); m_anim->setEndValue(h ? 1.0 : 0.0); m_anim->start();
 }
 
 void WindowButton::paintEvent(QPaintEvent*) {
