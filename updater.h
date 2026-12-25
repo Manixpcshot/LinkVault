@@ -40,6 +40,7 @@ public:
 
     void check(bool manual);                               // async; result via signals below
     void downloadPortable(const UpdateInfo& info);         // async; progress + ready/failed via signals
+    void downloadSetup(const UpdateInfo& info);            // silent-install fallback (non-writable install dir)
     void extractPortable(const QString& zipPath);          // async unzip via the system tar
     void cancelDownload();
 

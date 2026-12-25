@@ -311,6 +311,18 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
         }
     });
     connect(m_updater, &UpdateChecker::downloadReady, this, [this](const QString& path) {
+        if (path.endsWith(QStringLiteral(".exe"), Qt::CaseInsensitive)) {
+            if (m_updateProgress) { m_updateProgress->close(); delete m_updateProgress; m_updateProgress = nullptr; }
+            showToast(QStringLiteral("در حال نصب بی‌صدای به‌روزرسانی..."), 3000);
+#ifdef Q_OS_WIN
+            QProcess::startDetached(path, {QStringLiteral("/VERYSILENT"), QStringLiteral("/SUPPRESSMSGBOXES"),
+                                           QStringLiteral("/NORESTART"), QStringLiteral("/CLOSEAPPLICATIONS")});
+#else
+            QDesktopServices::openUrl(QUrl::fromLocalFile(path));
+#endif
+            quitApp();
+            return;
+        }
         m_updateZipPath = path;
         if (m_updateProgress) {
             m_updateProgress->setRange(0, 0);
@@ -322,8 +334,17 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
         if (m_updateProgress) { m_updateProgress->close(); delete m_updateProgress; m_updateProgress = nullptr; }
         QString error;
         if (!applyPortableUpdate(dir, error)) {
-            showToast(error.isEmpty() ? QStringLiteral("نصب به‌روزرسانی انجام نشد") : error, 4500);
-            setUpdateStatus(updateStatusText());
+            QDir(dir).removeRecursively();
+            if (!m_updateZipPath.isEmpty()) { QFile::remove(m_updateZipPath); m_updateZipPath.clear(); }
+            if (!m_updater->lastUpdate().setupUrl.isEmpty()) {
+                // install folder not writable (e.g. all-users Program Files):
+                // fall back to a fully silent Setup install -- still no wizard.
+                showToast(QStringLiteral("نصب درون برنامه ممکن نشد؛ در حال نصب بی‌صدای به‌روزرسانی..."), 3500);
+                startUpdateDownload(true);
+            } else {
+                showToast(error.isEmpty() ? QStringLiteral("نصب به‌روزرسانی انجام نشد") : error, 4500);
+                setUpdateStatus(updateStatusText());
+            }
             return;
         }
         QDir(dir).removeRecursively();                    // extracted copies no longer needed
