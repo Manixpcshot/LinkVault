@@ -3,6 +3,7 @@
 #include "titlebar.h"
 #include "card.h"
 #include "dialogs.h"
+#include "crypto.h"
 #include "fetcher.h"
 #include "theme.h"
 #include "autostart.h"
@@ -22,6 +23,7 @@
 #include <QGraphicsOpacityEffect>
 #include <QHBoxLayout>
 #include <QIcon>
+#include <QInputDialog>
 #include <QLabel>
 #include <QMenu>
 #include <QMouseEvent>
@@ -224,8 +226,39 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     connect(m_sync, &SyncManager::statusChanged, this, [this] {
         m_settings->setSyncStatus(m_sync->folder(), syncStatusText());
     });
+
+    // ---- WebDAV sync (v3.2): when configured it takes over from folder sync ----
+    m_webdav = new WebDavSync(this);
+    m_webdav->setCredentials(st.value("webdavUrl").toString(),
+                             st.value("webdavUser").toString(),
+                             st.value("webdavPass").toString());
+    connect(m_webdav, &WebDavSync::remoteReady, this,
+            [this](const QList<Bookmark>& items, const QList<Collection>& cols, const QHash<QString, qint64>& del) {
+                SyncData d;
+                d.items = items;
+                d.collections = cols;
+                d.deleted = del;
+                mergeRemote(d);
+            });
+    connect(m_webdav, &WebDavSync::statusChanged, this, [this](const QString& text) {
+        if (m_settings) m_settings->setSyncStatus(m_sync->folder(), syncStatusText());
+        Q_UNUSED(text);
+    });
+    m_webdavTimer = new QTimer(this);
+    m_webdavTimer->setSingleShot(true);
+    m_webdavTimer->setInterval(3000);
+    connect(m_webdavTimer, &QTimer::timeout, this, [this] {
+        if (m_webdav && m_webdav->configured()) {
+            const SyncData d = syncSnapshot();
+            m_webdav->push(d.items, d.collections, d.deleted);
+        }
+    });
+
     const QString syncFolder = st.value("syncFolder").toString();
-    if (!syncFolder.isEmpty() && QDir(syncFolder).exists()) {
+    if (m_webdav->configured()) {
+        m_webdav->pull();                 // folder sync stays dormant while WebDAV is on
+        m_webdavTimer->start();           // seed an empty server with our data right away
+    } else if (!syncFolder.isEmpty() && QDir(syncFolder).exists()) {
         m_sync->setFolder(syncFolder);
         SyncData remote;
         if (m_sync->readRemote(remote)) mergeRemote(remote);
@@ -374,7 +407,7 @@ QWidget* MainWindow::buildHome() {
     auto* bar = new QHBoxLayout;
     bar->setContentsMargins(0, 0, 12, 0);
     bar->setSpacing(10);
-    m_filter = new SegmentedControl({"همه", "📌 سنجاق‌شده", "⚠️ مشکل‌دار"});
+    m_filter = new SegmentedControl({"همه", "📌 سنجاق‌شده", "⚠️ مشکل‌دار", "🗑 زباله‌دان"});
     connect(m_filter, &SegmentedControl::currentChanged, this, [this](int i) {
         m_filterMode = i;
         refresh(true);
@@ -386,11 +419,17 @@ QWidget* MainWindow::buildHome() {
     m_sortBtn->setObjectName("sortBtn");
     m_sortBtn->setCursor(Qt::PointingHandCursor);
     connect(m_sortBtn, &QPushButton::clicked, this, &MainWindow::showSortMenu);
+    m_emptyTrashBtn = new QPushButton("🗑  خالی کردن زباله‌دان");
+    m_emptyTrashBtn->setObjectName("sortBtn");
+    m_emptyTrashBtn->setCursor(Qt::PointingHandCursor);
+    m_emptyTrashBtn->setVisible(false);
+    connect(m_emptyTrashBtn, &QPushButton::clicked, this, &MainWindow::emptyTrash);
     updateSortButton();
     bar->addWidget(m_filter);
     bar->addSpacing(6);
     bar->addWidget(m_resultLabel);
     bar->addStretch();
+    bar->addWidget(m_emptyTrashBtn);
     bar->addWidget(m_sortBtn);
     root->addLayout(bar);
 
@@ -508,6 +547,12 @@ void MainWindow::connectSettings() {
     });
     connect(m_settings, &SettingsPage::syncChooseRequested, this, &MainWindow::chooseSyncFolder);
     connect(m_settings, &SettingsPage::syncNowRequested, this, [this] {
+        if (m_webdav && m_webdav->configured()) {
+            m_webdav->pull();
+            m_webdavTimer->start();
+            showToast("☁️  سینک WebDAV شروع شد", 2500);
+            return;
+        }
         SyncData remote;
         if (m_sync->readRemote(remote)) mergeRemote(remote);
         m_sync->writeNow();
@@ -520,6 +565,36 @@ void MainWindow::connectSettings() {
     });
     connect(m_settings, &SettingsPage::openFolderRequested, this, [] {
         QDesktopServices::openUrl(QUrl::fromLocalFile(Storage::dataDir()));
+    });
+    connect(m_settings, &SettingsPage::webdavSettingsChanged, this,
+            [this](const QString& url, const QString& user, const QString& pass) {
+        QSettings().setValue("webdavUrl", url);
+        QSettings().setValue("webdavUser", user);
+        QSettings().setValue("webdavPass", pass);
+        const bool was = m_webdav->configured();
+        m_webdav->setCredentials(url, user, pass);
+        if (m_webdav->configured()) {
+            if (m_sync->enabled()) m_sync->setFolder({});    // pause folder sync (setting kept)
+            m_webdav->pull();
+            showToast("☁️  WebDAV فعال شد — در حال سینک", 3000);
+        } else if (was) {
+            const QString folder = QSettings().value("syncFolder").toString();
+            if (!folder.isEmpty() && QDir(folder).exists()) {
+                m_sync->setFolder(folder);
+                SyncData remote;
+                if (m_sync->readRemote(remote)) mergeRemote(remote);
+                m_sync->schedule();
+            }
+            showToast("سینک پوشه‌ای دوباره فعال شد", 3000);
+        }
+        if (m_settings) m_settings->setSyncStatus(m_sync->folder(), syncStatusText());
+    });
+    connect(m_settings, &SettingsPage::aiSettingsChanged, this,
+            [this](const QString& key, const QString& base, const QString& model) {
+        QSettings().setValue("aiApiKey", key);
+        QSettings().setValue("aiApiBase", base);
+        QSettings().setValue("aiApiModel", model);
+        showToast(key.isEmpty() ? "کلید API پاک شد" : "✓  تنظیمات AI ذخیره شد", 2500);
     });
     connect(m_settings, &SettingsPage::exportRequested, this, &MainWindow::exportData);
     connect(m_settings, &SettingsPage::importRequested, this, &MainWindow::importData);
@@ -893,6 +968,7 @@ int MainWindow::indexOf(const QString& id) const {
 int MainWindow::matchScore(const Bookmark& b, const QStringList& tokens) const {
     if (tokens.isEmpty()) return 0;
     const QString name = norm(b.name), url = norm(b.url);
+    const QString tags = norm(b.tags.join(QLatin1Char(' '))), note = norm(b.note);
     QString host = norm(QUrl(b.url).host());
     if (host.startsWith("www.")) host = host.mid(4);
     int total = 0;
@@ -901,12 +977,93 @@ int MainWindow::matchScore(const Bookmark& b, const QStringList& tokens) const {
         if (name.startsWith(t)) s = 40;
         else if (name.contains(t)) s = 25;
         else if (host.startsWith(t)) s = 20;
+        else if (!tags.isEmpty() && tags.contains(t)) s = 18;
         else if (host.contains(t)) s = 12;
+        else if (!note.isEmpty() && note.contains(t)) s = 8;
         else if (url.contains(t)) s = 5;
         if (s < 0) return -1;
         total += s;
     }
     return total;
+}
+
+QStringList MainWindow::queryWordTokens(const QStringList& normTokens) {
+    QStringList words;
+    for (const QString& t : normTokens)
+        if (!t.startsWith(QStringLiteral("site:")) && !t.startsWith(QStringLiteral("tag:"))
+            && !t.startsWith(QStringLiteral("is:")))
+            words << t;
+    return words;
+}
+
+// Operators: site:<host>  tag:<tag>  is:pinned | is:broken | is:note | is:trash
+// (Persian values accepted too), everything else is a plain word for matchScore.
+bool MainWindow::passesQuery(const Bookmark& b, const QStringList& normTokens) const {
+    QString host = norm(QUrl(b.url).host());
+    if (host.startsWith("www.")) host = host.mid(4);
+    for (const QString& t : normTokens) {
+        if (t.startsWith(QStringLiteral("site:"))) {
+            QString want = t.mid(5);
+            if (want.startsWith("www.")) want = want.mid(4);
+            if (want.isEmpty() || (host != want && !host.endsWith(QLatin1Char('.') + want))) return false;
+        } else if (t.startsWith(QStringLiteral("tag:"))) {
+            const QString want = t.mid(4);
+            bool ok = false;
+            for (const QString& tag : b.tags)
+                if (norm(tag) == want || norm(tag).contains(want)) { ok = true; break; }
+            if (!ok) return false;
+        } else if (t == QStringLiteral("is:pinned") || t == QStringLiteral("is:سنجاق")) {
+            if (!b.pinned) return false;
+        } else if (t == QStringLiteral("is:broken") || t == QStringLiteral("is:problem")
+                   || t == QStringLiteral("is:مشکلدار")) {
+            if (b.health != HealthBroken && b.health != HealthRedirect) return false;
+        } else if (t == QStringLiteral("is:note") || t == QStringLiteral("is:یادداشت")) {
+            if (b.note.isEmpty()) return false;
+        } else if (t == QStringLiteral("is:trash") || t == QStringLiteral("is:زباله")) {
+            if (!b.trashedAt) return false;
+        } else if (t == QStringLiteral("is:stale") || t == QStringLiteral("is:قدیمی")) {
+            const qint64 ref = b.lastOpened > 0 ? b.lastOpened : b.created;
+            if (!ref || QDateTime::currentSecsSinceEpoch() - ref < 180LL * 86400) return false;
+        } else if (t == QStringLiteral("is:archive") || t == QStringLiteral("is:آرشیو")) {
+            if (b.archivePath.isEmpty()) return false;
+        }
+    }
+    return matchScore(b, queryWordTokens(normTokens)) >= 0;
+}
+
+bool MainWindow::matchesSmartRule(const Bookmark& b, const QString& rule) const {
+    const QString clean = rule.trimmed();
+    if (clean.isEmpty()) return false;
+    QStringList toks;
+    for (const QString& w : clean.split(QLatin1Char(' '), Qt::SkipEmptyParts)) toks << norm(w);
+    return passesQuery(b, toks);
+}
+
+bool MainWindow::isSmartCollection(const QString& id) const {
+    const int ci = collectionIndex(id);
+    return ci >= 0 && !m_collections[ci].smartRule.isEmpty();
+}
+
+QString MainWindow::suggestedCollection(const QString& url, const QString& name) const {
+    Bookmark probe;
+    probe.url = parseUserUrl(url).toString();
+    probe.name = name.isEmpty() ? QUrl(probe.url).host() : name;
+    for (const Collection& c : std::as_const(m_collections))
+        if (!c.smartRule.isEmpty() && matchesSmartRule(probe, c.smartRule)) return c.id;
+    QString host = QUrl(probe.url).host();
+    if (host.startsWith("www.")) host = host.mid(4);
+    QHash<QString, int> counts;
+    for (const Bookmark& b : std::as_const(m_items)) {
+        if (b.trashedAt || b.collection.isEmpty() || isSmartCollection(b.collection)) continue;
+        QString h = QUrl(b.url).host();
+        if (h.startsWith("www.")) h = h.mid(4);
+        if (h == host) counts[b.collection]++;
+    }
+    QString best;
+    int bestN = 0;
+    for (auto it = counts.begin(); it != counts.end(); ++it)
+        if (it.value() > bestN) { bestN = it.value(); best = it.key(); }
+    return best;
 }
 
 BookmarkCard* MainWindow::ensureCard(const Bookmark& b) {
@@ -921,6 +1078,11 @@ BookmarkCard* MainWindow::ensureCard(const Bookmark& b) {
     connect(c, &BookmarkCard::refreshRequested, this, &MainWindow::startFetch, Qt::QueuedConnection);
     connect(c, &BookmarkCard::pinToggleRequested, this, &MainWindow::togglePin, Qt::QueuedConnection);
     connect(c, &BookmarkCard::copyRequested, this, &MainWindow::onCopy, Qt::QueuedConnection);
+    connect(c, &BookmarkCard::tagEditRequested, this, &MainWindow::editTags, Qt::QueuedConnection);
+    connect(c, &BookmarkCard::similarRequested, this, &MainWindow::showSimilar, Qt::QueuedConnection);
+    connect(c, &BookmarkCard::archiveRequested, this, &MainWindow::openArchive, Qt::QueuedConnection);
+    connect(c, &BookmarkCard::restoreRequested, this, &MainWindow::restoreBookmark, Qt::QueuedConnection);
+    connect(c, &BookmarkCard::purgeRequested, this, &MainWindow::purgeBookmark, Qt::QueuedConnection);
     m_cards.insert(b.id, c);
     return c;
 }
@@ -933,18 +1095,35 @@ void MainWindow::refresh(bool animate) {
 
     struct Row { int idx; int score; };
     QList<Row> pinned, others;
-    int pinnedTotal = 0, problemTotal = 0, inScope = 0;
-    for (const Bookmark& b : std::as_const(m_items))
-        if (m_collectionFilter.isEmpty() || b.collection == m_collectionFilter) ++inScope;
+    int pinnedTotal = 0, problemTotal = 0, inScope = 0, activeCount = 0, trashCount = 0;
+    const Collection* filterCol = nullptr;
+    if (!m_collectionFilter.isEmpty()) {
+        const int ci = collectionIndex(m_collectionFilter);
+        if (ci >= 0) filterCol = &m_collections[ci];
+    }
+    const bool filterSmart = filterCol && !filterCol->smartRule.isEmpty();
+    for (const Bookmark& b : std::as_const(m_items)) {
+        if (b.trashedAt > 0) { ++trashCount; continue; }
+        ++activeCount;
+        if (m_collectionFilter.isEmpty()) ++inScope;
+        else if (filterSmart) { if (matchesSmartRule(b, filterCol->smartRule)) ++inScope; }
+        else if (b.collection == m_collectionFilter) ++inScope;
+    }
+    const QStringList words = queryWordTokens(tokens);
     for (int i = 0; i < m_items.size(); ++i) {
         const Bookmark& b = m_items[i];
-        if (!m_collectionFilter.isEmpty() && b.collection != m_collectionFilter) continue;
-        if (b.pinned) ++pinnedTotal;
-        if (b.health == HealthBroken || b.health == HealthRedirect) ++problemTotal;
+        const bool trashed = b.trashedAt > 0;
+        if (m_filterMode == 3 ? !trashed : trashed) continue;   // trash view shows only trash
+        if (m_filterMode != 3 && filterCol) {
+            if (filterSmart) { if (!matchesSmartRule(b, filterCol->smartRule)) continue; }
+            else if (b.collection != m_collectionFilter) continue;
+        }
+        if (!trashed && b.pinned) ++pinnedTotal;
+        if (!trashed && (b.health == HealthBroken || b.health == HealthRedirect)) ++problemTotal;
         if (m_filterMode == 1 && !b.pinned) continue;
         if (m_filterMode == 2 && b.health != HealthBroken && b.health != HealthRedirect) continue;
-        const int sc = matchScore(b, tokens);
-        if (sc < 0) continue;
+        if (!passesQuery(b, tokens)) continue;
+        const int sc = matchScore(b, words);
         (b.pinned ? pinned : others) << Row{i, sc};
     }
     auto less = [&](const Row& x, const Row& y) {
@@ -993,12 +1172,18 @@ void MainWindow::refresh(bool animate) {
 
     const int shown = int(pinned.size() + others.size());
     if (shown == 0) {
-        if (m_items.isEmpty()) {
+        if (activeCount == 0 && trashCount == 0) {
             m_emptyTitle->setText("هنوز سایتی اضافه نکردی");
             m_emptyText->setText("لینک‌هاتو اینجا جمع کن، با عکس و اسم دلخواه ✨");
         } else if (searching) {
             m_emptyTitle->setText(QString("برای «%1» چیزی پیدا نشد 🤷").arg(m_search->text().trimmed()));
             m_emptyText->setText("یه کلمه‌ی دیگه یا بخشی از آدرس سایت رو امتحان کن");
+        } else if (m_filterMode == 3) {
+            m_emptyTitle->setText("زباله‌دان خالیه 🗑");
+            m_emptyText->setText("لینک‌های حذف‌شده اینجا میان؛ از منوی کارت می‌تونی برگردونیشون یا برای همیشه حذف کنی");
+        } else if (activeCount == 0 && trashCount > 0) {
+            m_emptyTitle->setText("همه‌ی لینک‌ها توی زباله‌دانن 🗑");
+            m_emptyText->setText("از تب «زباله‌دان» می‌تونی برگردونیشون");
         } else if (inScope == 0) {
             m_emptyTitle->setText(QString("کالکشن «%1» هنوز خالیه").arg(collectionLabel(m_collectionFilter)));
             m_emptyText->setText("کارت‌ها رو بکش و روی اسم کالکشن رها کن، یا از منوی کارت «انتقال به» رو بزن");
@@ -1011,16 +1196,18 @@ void MainWindow::refresh(bool animate) {
         }
     }
     m_emptyBtn->setVisible(m_items.isEmpty());
+    if (m_emptyTrashBtn) m_emptyTrashBtn->setVisible(m_filterMode == 3 && trashCount > 0);
     m_emptyBox->setVisible(shown == 0);
     m_grid->setVisible(shown > 0);
 
     m_resultLabel->setText(searching ? QString("%1 نتیجه").arg(shown) : QString());
     m_count->setText(pinnedTotal > 0
-        ? QString("%1 لینک ذخیره شده  ·  %2 سنجاق‌شده").arg(m_items.size()).arg(pinnedTotal)
-        : QString("%1 لینک ذخیره شده").arg(m_items.size()));
+        ? QString("%1 لینک ذخیره شده  ·  %2 سنجاق‌شده").arg(activeCount).arg(pinnedTotal)
+        : QString("%1 لینک ذخیره شده").arg(activeCount));
     m_filter->setItemText(0, QString("همه  %1").arg(inScope));
     m_filter->setItemText(1, QString("📌 سنجاق‌شده  %1").arg(pinnedTotal));
     m_filter->setItemText(2, QString("⚠️ مشکل‌دار  %1").arg(problemTotal));
+    m_filter->setItemText(3, QString("🗑 زباله‌دان  %1").arg(trashCount));
 }
 
 // ============================== actions ==============================
@@ -1030,9 +1217,16 @@ MainWindow::AddResult MainWindow::addBookmarkData(const QString& rawUrl, const Q
     const QUrl u = parseUserUrl(rawUrl);
     if (!isWebUrl(u)) return AddResult::Invalid;
     const QString url = u.toString();
-    for (const auto& ex : std::as_const(m_items)) {
+    for (int i = 0; i < m_items.size(); ++i) {
+        const Bookmark& ex = m_items[i];
         if (QUrl(ex.url).adjusted(QUrl::StripTrailingSlash) == QUrl(url).adjusted(QUrl::StripTrailingSlash)) {
             if (outName) *outName = ex.name;
+            if (ex.trashedAt > 0) {           // re-adding a trashed link brings it back from the trash
+                m_items[i].trashedAt = 0;
+                persist();
+                refreshCollections();
+                refresh(true);
+            }
             return AddResult::Duplicate;
         }
     }
@@ -1042,7 +1236,7 @@ MainWindow::AddResult MainWindow::addBookmarkData(const QString& rawUrl, const Q
     b.url = url;
     b.created = QDateTime::currentSecsSinceEpoch();
     b.name = name;
-    b.collection = collectionIndex(collection) >= 0 ? collection : QString();
+    b.collection = (collectionIndex(collection) >= 0 && !isSmartCollection(collection)) ? collection : QString();
     if (b.name.isEmpty()) { b.name = QUrl(b.url).host(); m_autoName.insert(b.id); }
     if (outName) *outName = b.name;
 
@@ -1074,8 +1268,10 @@ void MainWindow::addBookmark() {
     BookmarkDialog d(this, "افزودن سایت", clip);
     if (d.exec() != QDialog::Accepted) return;
     QString shown;
-    // new links land in the collection you're looking at
-    if (addBookmarkData(d.url(), d.name(), m_collectionFilter, &shown) == AddResult::Duplicate) {
+    // new links land in the collection you're looking at; in "همه" we suggest one by site history
+    const QString col = !m_collectionFilter.isEmpty() ? m_collectionFilter
+                                                      : suggestedCollection(d.url(), d.name());
+    if (addBookmarkData(d.url(), d.name(), col, &shown) == AddResult::Duplicate) {
         m_search->setText(shown);           // show the existing one instead of a duplicate
         showToast(QString("«%1» قبلاً ذخیره شده").arg(shown), 3000);
     }
@@ -1116,7 +1312,7 @@ void MainWindow::onEdit(const QString& id) {
     const int i = indexOf(id);
     if (i < 0) return;
     const Bookmark before = m_items[i];
-    BookmarkDialog d(this, "ویرایش لینک", before.url, before.name);
+    BookmarkDialog d(this, "ویرایش لینک", before.url, before.name, before.tags, before.note);
     if (d.exec() != QDialog::Accepted) return;
 
     const int j = indexOf(id);          // list may have changed while dialog was open
@@ -1125,12 +1321,16 @@ void MainWindow::onEdit(const QString& id) {
     m_items[j].url = d.url();
     if (d.name().isEmpty()) { m_items[j].name = QUrl(d.url()).host(); m_autoName.insert(id); }
     else { m_items[j].name = d.name(); m_autoName.remove(id); }
+    m_items[j].tags = d.tags();
+    m_items[j].note = d.note();
     persist();
     if (auto* c = m_cards.value(id)) c->setBookmark(m_items[j]);
     refresh(true);
     if (urlChanged || d.name().isEmpty()) startFetch(id);
 }
 
+// v3.2: deleting moves a bookmark to the trash (recoverable); only the
+// trash view can erase it for good. The 5-second undo toast still applies.
 void MainWindow::onDelete(const QString& id) {
     const int i = indexOf(id);
     if (i < 0) return;
@@ -1138,13 +1338,11 @@ void MainWindow::onDelete(const QString& id) {
     m_pending.b = m_items[i];
     m_pending.index = i;
     m_pending.active = true;
-    m_items.removeAt(i);
-    m_deleted.insert(id, QDateTime::currentSecsSinceEpoch());
-    m_hashes.remove(id);
+    m_items[i].trashedAt = QDateTime::currentSecsSinceEpoch();
     persist();
 
-    BookmarkCard* card = m_cards.take(id);
-    auto finish = [this, card] {
+    BookmarkCard* card = m_cards.take(id);          // out of the map like the old hard-delete:
+    auto finish = [this, card] {                    // undo re-creates it via ensureCard
         if (card) card->deleteLater();
         refreshCollections();
         refresh(true);                    // remaining cards glide into the gap
@@ -1152,30 +1350,127 @@ void MainWindow::onDelete(const QString& id) {
     if (card && card->isVisible()) card->playRemove(finish);
     else finish();
 
-    // no scary confirmation popup: delete instantly, offer undo
-    m_toast->showMessage(QString("«%1» حذف شد").arg(m_pending.b.name), "↺  برگردون", 5000);
+    // no scary confirmation popup: trash it instantly, offer undo
+    m_toast->showMessage(QString("«%1» رفت توی زباله‌دان").arg(m_pending.b.name), "↺  برگردون", 5000);
 }
 
 void MainWindow::undoDelete() {
     if (!m_pending.active) return;
     m_pending.active = false;
-    m_items.insert(qBound(0, m_pending.index, int(m_items.size())), m_pending.b);
-    m_deleted.remove(m_pending.b.id);
-    m_items[qBound(0, m_pending.index, int(m_items.size()) - 1)].modified = QDateTime::currentSecsSinceEpoch();
-    persist();
+    const int i = indexOf(m_pending.b.id);
+    if (i >= 0) {
+        m_items[i].trashedAt = 0;
+        persist();
+        if (auto* c = m_cards.value(m_pending.b.id)) c->setBookmark(m_items[i]);
+    }
     m_toast->dismiss();
     refreshCollections();
     refresh(true);
 }
 
 void MainWindow::commitPendingDelete() {
-    if (!m_pending.active) return;
+    // the bookmark stays in the trash (already persisted); nothing else to do.
+    // Thumbnails/archives are only removed by a permanent purge.
     m_pending.active = false;
-    const Bookmark& b = m_pending.b;
+}
+
+void MainWindow::restoreBookmark(const QString& id) {
+    const int i = indexOf(id);
+    if (i < 0 || !m_items[i].trashedAt) return;
+    m_items[i].trashedAt = 0;
+    persist();
+    if (m_pending.active && m_pending.b.id == id) m_pending.active = false;
+    if (auto* c = m_cards.value(id)) c->setBookmark(m_items[i]);
+    refreshCollections();
+    refresh(true);
+    showToast(QString("«%1» برگشت").arg(m_items[i].name));
+}
+
+void MainWindow::purgeBookmark(const QString& id) {
+    const int i = indexOf(id);
+    if (i < 0) return;
+    const QString name = m_items[i].name;
+    if (QMessageBox::question(this, "حذف همیشگی",
+            QString("«%1» برای همیشه حذف بشه؟\nاین کار قابل برگردوندن نیست.").arg(name)) != QMessageBox::Yes)
+        return;
+    const Bookmark b = m_items[i];
+    m_items.removeAt(i);
+    m_deleted.insert(id, QDateTime::currentSecsSinceEpoch());
+    m_hashes.remove(id);
+    m_autoName.remove(id);
+    m_loading.remove(id);
+    if (m_pending.active && m_pending.b.id == id) m_pending.active = false;
     if (!b.imagePath.isEmpty()) QFile::remove(b.imagePath);
     if (!b.iconPath.isEmpty()) QFile::remove(b.iconPath);
-    m_autoName.remove(b.id);
-    m_loading.remove(b.id);
+    if (!b.archivePath.isEmpty()) QFile::remove(b.archivePath);
+    if (auto* c = m_cards.take(id)) c->deleteLater();
+    persist();
+    refreshCollections();
+    refresh(true);
+    showToast(QString("«%1» برای همیشه حذف شد").arg(name));
+}
+
+void MainWindow::emptyTrash() {
+    QStringList ids;
+    for (const Bookmark& b : std::as_const(m_items))
+        if (b.trashedAt > 0) ids << b.id;
+    if (ids.isEmpty()) { showToast("زباله‌دان خالیه"); return; }
+    if (QMessageBox::question(this, "خالی کردن زباله‌دان",
+            QString("%1 لینک برای همیشه حذف بشه؟\nاین کار قابل برگردوندن نیست.").arg(ids.size())) != QMessageBox::Yes)
+        return;
+    const qint64 now = QDateTime::currentSecsSinceEpoch();
+    for (int i = int(m_items.size()) - 1; i >= 0; --i) {
+        if (!m_items[i].trashedAt) continue;
+        const Bookmark b = m_items[i];
+        m_items.removeAt(i);
+        m_deleted.insert(b.id, now);
+        m_hashes.remove(b.id);
+        m_autoName.remove(b.id);
+        m_loading.remove(b.id);
+        if (!b.imagePath.isEmpty()) QFile::remove(b.imagePath);
+        if (!b.iconPath.isEmpty()) QFile::remove(b.iconPath);
+        if (!b.archivePath.isEmpty()) QFile::remove(b.archivePath);
+        if (auto* c = m_cards.take(b.id)) c->deleteLater();
+    }
+    m_pending.active = false;
+    persist();
+    refreshCollections();
+    refresh(true);
+    showToast(QString("زباله‌دان خالی شد (%1 لینک)").arg(ids.size()));
+}
+
+void MainWindow::editTags(const QString& id) {
+    const int i = indexOf(id);
+    if (i < 0) return;
+    bool ok = false;
+    const QString text = QInputDialog::getText(this, "تگ‌ها", "تگ‌ها را با ویرگول جدا کن:",
+        QLineEdit::Normal, m_items[i].tags.join(QStringLiteral("\u060c ")), &ok);
+    if (!ok) return;
+    const int j = indexOf(id);
+    if (j < 0) return;
+    QStringList tags;
+    const QStringList parts = text.split(QRegularExpression(QStringLiteral("[,\u060c;]")), Qt::SkipEmptyParts);
+    for (const QString& p : parts) {
+        const QString t = p.trimmed();
+        if (!t.isEmpty() && !tags.contains(t)) tags << t;
+    }
+    m_items[j].tags = tags;
+    persist();
+    if (auto* c = m_cards.value(id)) c->setBookmark(m_items[j]);
+    refresh(true);
+    showToast(tags.isEmpty() ? QString("تگ‌های «%1» پاک شد").arg(m_items[j].name)
+                             : QString("🏷  %1 تگ ثبت شد").arg(tags.size()));
+}
+
+void MainWindow::openArchive(const QString& id) {
+    const int i = indexOf(id);
+    if (i < 0) return;
+    const QString path = m_items[i].archivePath;
+    if (path.isEmpty() || !QFile::exists(path)) {
+        showToast("نسخهٔ آفلاین برای این لینک گرفته نشده", 3000);
+        return;
+    }
+    QDesktopServices::openUrl(QUrl::fromLocalFile(path));
 }
 
 // ============================== import / export ==============================
@@ -1184,16 +1479,33 @@ void MainWindow::exportData() {
     const QString path = QFileDialog::getSaveFileName(this, "ذخیره‌ی نسخه‌ی پشتیبان",
         QDir::homePath() + "/LinkVault-backup.json", "LinkVault (*.json)");
     if (path.isEmpty()) return;
+    bool okPw = false;
+    const QString pw = QInputDialog::getText(this, "رمز خروجی (اختیاری)",
+        "برای خروجی رمزنگاری‌شده یه رمز بذار؛ خالی بذاری بدون رمز ذخیره می‌شه:",
+        QLineEdit::Password, {}, &okPw);
+    if (!okPw) return;
     QJsonArray arr;
+    int count = 0;
     for (const auto& b : std::as_const(m_items)) {
+        if (b.trashedAt > 0) continue;        // trash is not part of a backup
         QJsonObject o = b.toJson();
         o.remove("image");
         o.remove("icon");
+        o.remove("archive");                  // local machine file
         arr.append(o);
+        ++count;
+    }
+    QByteArray bytes = QJsonDocument(arr).toJson();
+    const bool encrypted = !pw.isEmpty();
+    if (encrypted) {
+        bytes = lvEncrypt(bytes, pw);
+        if (bytes.isEmpty()) { showToast("رمزنگاری انجام نشد", 3000); return; }
     }
     QSaveFile f(path);
-    const bool ok = f.open(QIODevice::WriteOnly) && f.write(QJsonDocument(arr).toJson()) >= 0 && f.commit();
-    showToast(ok ? QString("✓  %1 لینک ذخیره شد").arg(m_items.size()) : QString("ذخیره‌ی فایل انجام نشد"), 3000);
+    const bool ok = f.open(QIODevice::WriteOnly) && f.write(bytes) == bytes.size() && f.commit();
+    if (!ok) showToast("ذخیره‌ی فایل انجام نشد", 3000);
+    else showToast(encrypted ? QString("✓  خروجی رمزنگاری‌شده ذخیره شد (%1 لینک)").arg(count)
+                             : QString("✓  %1 لینک ذخیره شد").arg(count), 3000);
 }
 
 void MainWindow::importData() {
@@ -1202,11 +1514,20 @@ void MainWindow::importData() {
     if (path.isEmpty()) return;
     QFile f(path);
     if (!f.open(QIODevice::ReadOnly)) { showToast("فایل باز نشد", 3000); return; }
-    const QByteArray data = f.readAll();
+    QByteArray data = f.readAll();
+    const bool encrypted = lvIsEncrypted(data);
+    if (encrypted) {
+        bool okPw = false;
+        const QString pw = QInputDialog::getText(this, "رمز فایل پشتیبان",
+            "رمز این فایل رمزنگاری‌شده:", QLineEdit::Password, {}, &okPw);
+        if (!okPw) return;
+        data = lvDecrypt(data, pw);
+        if (data.isEmpty()) { showToast("رمز اشتباه است یا فایل خراب است", 3500); return; }
+    }
 
     QList<Bookmark> incoming;
     const QString suffix = QFileInfo(path).suffix().toLower();
-    if (suffix == "json") {
+    if (encrypted || suffix == "json") {
         const QJsonDocument doc = QJsonDocument::fromJson(data);
         for (const auto& v : doc.array()) incoming << Bookmark::fromJson(v.toObject());
     } else {
@@ -1239,6 +1560,8 @@ void MainWindow::importData() {
         b.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
         b.imagePath.clear();
         b.iconPath.clear();
+        b.archivePath.clear();
+        b.trashedAt = 0;
         if (b.name.isEmpty()) b.name = u.host();
         if (b.created <= 0) b.created = now;
         m_items.append(b);
@@ -1273,7 +1596,7 @@ void MainWindow::pumpFetches() {
     }
 }
 
-void MainWindow::onFetched(const QString& id, const QString& cover, const QString& icon, const QString& title) {
+void MainWindow::onFetched(const QString& id, const QString& cover, const QString& icon, const QString& title, const QString& html) {
     m_activeFetches = qMax(0, m_activeFetches - 1);
     pumpFetches();
     m_loading.remove(id);
@@ -1282,6 +1605,15 @@ void MainWindow::onFetched(const QString& id, const QString& cover, const QStrin
     if (!cover.isEmpty()) m_items[i].imagePath = cover;
     if (!icon.isEmpty()) m_items[i].iconPath = icon;
     if (m_autoName.contains(id) && !title.isEmpty()) m_items[i].name = title;
+    if (!html.isEmpty()) {                    // offline copy of the page (v3.2)
+        const QString path = Storage::archiveDir() + "/" + id + ".html";
+        QFile f(path);
+        if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            f.write(html.toUtf8());
+            f.close();
+            m_items[i].archivePath = path;
+        }
+    }
     m_autoName.remove(id);
     persist();
     // update only this card: rebuilding here could delete a card whose menu is open

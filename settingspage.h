@@ -7,6 +7,7 @@ class QVBoxLayout;
 class QFrame;
 class QPushButton;
 class QKeySequenceEdit;
+class QLineEdit;
 class ToggleSwitch;
 class SegmentedControl;
 
@@ -20,6 +21,7 @@ struct SettingsState {
     bool hotkeysSupported = false;
     QKeySequence quickAddKey, paletteKey;
     QString syncFolder, syncStatus, linkStatus, updateStatus, appVersion;
+    QString webdavUrl, webdavUser, webdavPass, aiApiKey, aiApiBase, aiApiModel;
     int total = 0, pinned = 0;
 };
 
@@ -53,6 +55,8 @@ signals:
     void syncDisableRequested();
     void syncNowRequested();
     void openFolderRequested();
+    void webdavSettingsChanged(const QString& url, const QString& user, const QString& pass);
+    void aiSettingsChanged(const QString& apiKey, const QString& base, const QString& model);
     void exportRequested();
     void importRequested();
 
@@ -76,6 +80,13 @@ private:
     QKeySequenceEdit* m_paletteKey = nullptr;
     QLabel* m_quickDesc = nullptr;
     QLabel* m_paletteDesc = nullptr;
+    QLineEdit* m_webdavUrl = nullptr;
+    QLineEdit* m_webdavUser = nullptr;
+    QLineEdit* m_webdavPass = nullptr;
+    QLabel* m_webdavStatus = nullptr;
+    QLineEdit* m_aiKey = nullptr;
+    QLineEdit* m_aiBase = nullptr;
+    QLineEdit* m_aiModel = nullptr;
     QLabel* m_syncDesc = nullptr;
     QPushButton* m_syncChoose = nullptr;
     QPushButton* m_syncOff = nullptr;

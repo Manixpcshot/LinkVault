@@ -13,10 +13,10 @@ public:
     void fetch(const QString& id, const QUrl& url);
 
 signals:
-    void finished(const QString& id, const QString& coverPath, const QString& iconPath, const QString& pageTitle);
+    void finished(const QString& id, const QString& coverPath, const QString& iconPath, const QString& pageTitle, const QString& html);
 
 private:
-    struct Job { QString id, title, cover, icon; int pending = 0; };
+    struct Job { QString id, title, cover, icon, html; int pending = 0; };
     using JobPtr = std::shared_ptr<Job>;
     void download(JobPtr job, QList<QUrl> candidates, bool isCover);
     void done(JobPtr job);

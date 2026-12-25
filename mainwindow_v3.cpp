@@ -32,6 +32,10 @@
 #include <QSettings>
 #include <QSystemTrayIcon>
 #include <QTimer>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QNetworkRequest>
+#include <QRegularExpression>
 #include <QUrl>
 #include <QUuid>
 #include <algorithm>
@@ -102,6 +106,7 @@ void MainWindow::persist() {
     Storage::saveCollections(m_collections);
     Storage::saveDeleted(m_deleted);
     if (m_sync) m_sync->schedule();
+    if (m_webdavTimer) m_webdavTimer->start();     // debounced WebDAV push (no-op when unconfigured)
 }
 
 SettingsState MainWindow::settingsState() const {
@@ -125,8 +130,20 @@ SettingsState MainWindow::settingsState() const {
     s.syncStatus = syncStatusText();
     if (m_checker && m_checker->isBusy())
         s.linkStatus = QString("در حال بررسی... %1 لینک مونده").arg(m_checker->pending());
-    s.total = int(m_items.size());
-    for (const auto& b : m_items) s.pinned += b.pinned ? 1 : 0;
+    {
+        const QSettings st;
+        s.webdavUrl = st.value("webdavUrl").toString();
+        s.webdavUser = st.value("webdavUser").toString();
+        s.webdavPass = st.value("webdavPass").toString();
+        s.aiApiKey = st.value("aiApiKey").toString();
+        s.aiApiBase = st.value("aiApiBase").toString();
+        s.aiApiModel = st.value("aiApiModel").toString();
+    }
+    for (const auto& b : m_items) {
+        if (b.trashedAt > 0) continue;
+        ++s.total;
+        if (b.pinned) ++s.pinned;
+    }
     return s;
 }
 
@@ -162,11 +179,25 @@ QString MainWindow::collectionLabel(const QString& id) const {
 void MainWindow::refreshCollections() {
     if (!m_colBar) return;
     QHash<QString, int> counts;
-    for (const auto& b : std::as_const(m_items)) counts[b.collection]++;
+    int activeTotal = 0;
+    for (const auto& b : std::as_const(m_items)) {
+        if (b.trashedAt > 0) continue;
+        ++activeTotal;
+        if (!b.collection.isEmpty()) counts[b.collection]++;
+    }
     QList<CollectionBar::Chip> chips;
-    chips << CollectionBar::Chip{QString(), QString("🗂  همه"), QColor(), int(m_items.size())};
-    for (const auto& c : std::as_const(m_collections))
-        chips << CollectionBar::Chip{c.id, (c.emoji + "  " + c.name).trimmed(), collectionColor(c.id), counts.value(c.id)};
+    chips << CollectionBar::Chip{QString(), QString("🗂  همه"), QColor(), activeTotal};
+    for (const auto& c : std::as_const(m_collections)) {
+        int n = counts.value(c.id);
+        QString label = (c.emoji + "  " + c.name).trimmed();
+        if (!c.smartRule.isEmpty()) {            // smart: membership computed from the rule
+            n = 0;
+            for (const auto& b : std::as_const(m_items))
+                if (!b.trashedAt && matchesSmartRule(b, c.smartRule)) ++n;
+            label += QStringLiteral(" ✨");
+        }
+        chips << CollectionBar::Chip{c.id, label, collectionColor(c.id), n};
+    }
     m_colBar->setChips(chips);
     m_colBar->setCurrent(m_collectionFilter, false);
 }
@@ -179,6 +210,7 @@ void MainWindow::newCollection(const QString& assignBookmark) {
     c.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
     c.name = d.name();
     c.emoji = d.emoji();
+    c.smartRule = d.smartRule();
     c.created = c.modified = nowSecs();
     m_collections << c;
     if (!assignBookmark.isEmpty() && indexOf(assignBookmark) >= 0) {
@@ -193,12 +225,17 @@ void MainWindow::newCollection(const QString& assignBookmark) {
 void MainWindow::editCollection(const QString& id) {
     const int ci = collectionIndex(id);
     if (ci < 0) return;
-    CollectionDialog d(this, "ویرایش کالکشن", m_collections[ci].name, m_collections[ci].emoji);
+    CollectionDialog d(this, "ویرایش کالکشن", m_collections[ci].name, m_collections[ci].emoji,
+                       m_collections[ci].smartRule);
     if (d.exec() != QDialog::Accepted) return;
     const int cj = collectionIndex(id);
     if (cj < 0) return;
     m_collections[cj].name = d.name();
     m_collections[cj].emoji = d.emoji();
+    m_collections[cj].smartRule = d.smartRule();
+    if (!m_collections[cj].smartRule.isEmpty())
+        for (auto& b : m_items)                   // membership is computed now, drop manual links
+            if (b.collection == id) b.collection.clear();
     m_collections[cj].modified = nowSecs();
     persist();
     refreshCollections();
@@ -228,6 +265,10 @@ void MainWindow::deleteCollection(const QString& id) {
 }
 
 void MainWindow::moveToCollection(const QString& bookmarkId, const QString& collectionId) {
+    if (!collectionId.isEmpty() && isSmartCollection(collectionId)) {
+        showToast("این کالکشن هوشمنده؛ عضویتش خودکار با قانونش تعیین می‌شه", 3200);
+        return;
+    }
     const int i = indexOf(bookmarkId);
     if (i < 0) return;
     const QString target = collectionIndex(collectionId) >= 0 ? collectionId : QString();
@@ -365,6 +406,10 @@ void MainWindow::extendCardMenu(QMenu& menu, const QString& id) {
             });
         });
     }
+    QAction* aiAct = menu.addAction("🤖  خلاصه و تگ با AI");
+    aiAct->setToolTip("با کلید API خودت (تنظیمات ← هوش مصنوعی) خلاصه می‌گیرم و تگ پیشنهاد می‌دم");
+    connect(aiAct, &QAction::triggered, this, [this, id] { later(this, [this, id] { aiSummarize(id); }); });
+
     QAction* checkOne = menu.addAction("🔍  بررسی سلامت این لینک");
     connect(checkOne, &QAction::triggered, this, [this, id] {
         later(this, [this, id] {
@@ -532,6 +577,9 @@ QList<PaletteItem> MainWindow::paletteQuery(const QString& text) {
             {"update", "🔄", "بررسی به‌روزرسانی", ""},
             {"export", "⬆", "خروجی گرفتن (پشتیبان)", ""},
             {"folder", "📂", "باز کردن پوشه‌ی داده‌ها", ""},
+            {"stats", "📊", "آمار و بینش لینک‌ها", ""},
+            {"trash", "🗑", "نمایش زباله‌دان", ""},
+            {"emptytrash", "🗑", "خالی کردن زباله‌دان (حذف همیشگی)", ""},
             {"quit", "⏻", "خروج از برنامه", ""},
         };
         const QStringList tokens = normQ(text.mid(1)).simplified().split(' ', Qt::SkipEmptyParts);
@@ -557,6 +605,7 @@ QList<PaletteItem> MainWindow::paletteQuery(const QString& text) {
     struct Hit { int idx; int score; };
     QList<Hit> hits;
     for (int i = 0; i < m_items.size(); ++i) {
+        if (m_items[i].trashedAt > 0) continue;
         const int sc = tokens.isEmpty() ? 0 : matchScore(m_items[i], tokens);
         if (sc >= 0) hits << Hit{i, sc};
     }
@@ -637,11 +686,26 @@ void MainWindow::onPaletteActivated(const PaletteItem& item, bool copyOnly) {
         m_filter->setCurrent(2);
         refresh(true);
     } else if (k == "sync") {
+        if (m_webdav && m_webdav->configured()) {
+            bringToFront();
+            m_webdav->pull();
+            m_webdavTimer->start();
+            showToast("☁️  سینک WebDAV شروع شد", 2500);
+            return;
+        }
         if (!m_sync->enabled()) { bringToFront(); openSettings(); showToast("اول یه پوشه‌ی سینک انتخاب کن", 3000); return; }
         SyncData remote;
         if (m_sync->readRemote(remote)) mergeRemote(remote);
         m_sync->writeNow();
         showToast("☁️  سینک انجام شد");
+    } else if (k == "stats") { showStats(); }
+    else if (k == "emptytrash") { emptyTrash(); }
+    else if (k == "trash") {
+        front();
+        m_filterMode = 3;
+        m_filter->setCurrent(3);
+        refresh(true);
+        smoothScrollTo(0);
     } else if (k == "update") { bringToFront(); checkForUpdates(true); }
     else if (k == "export") { bringToFront(); exportData(); }
     else if (k == "folder") { QDesktopServices::openUrl(QUrl::fromLocalFile(Storage::dataDir())); }
@@ -683,6 +747,10 @@ SyncData MainWindow::syncSnapshot() const {
 }
 
 QString MainWindow::syncStatusText() const {
+    if (m_webdav && m_webdav->configured()) {
+        const QString t = m_webdav->statusText();
+        return t.isEmpty() ? QString("WebDAV: در حال اتصال...") : t;
+    }
     if (!m_sync || !m_sync->enabled()) return {};
     if (m_sync->lastSync() <= 0) return "هنوز سینک نشده";
     return QString("آخرین سینک: %1").arg(QDateTime::fromSecsSinceEpoch(m_sync->lastSync()).toString("HH:mm:ss"));
@@ -704,6 +772,252 @@ void MainWindow::chooseSyncFolder() {
     if (hadRemote) mergeRemote(remote);
     m_sync->writeNow();
     showToast(hadRemote ? "☁️  سینک روشن شد و لینک‌های اون دستگاه هم اومدن" : "☁️  سینک روشن شد", 3200);
+}
+
+
+// ============================== v3.2: smart features ==============================
+
+void MainWindow::handleExternalAdd(const QString& url, const QString& title, const QString& collectionName) {
+    bringToFront();
+    const QString clean = url.trimmed();
+    if (clean.isEmpty()) { showToast("لینک خالی رسید", 3000); return; }
+    const QString normalized = parseUserUrl(clean).toString();
+    for (const Bookmark& b : std::as_const(m_items)) {
+        if (b.trashedAt > 0) continue;
+        if (QUrl(b.url).adjusted(QUrl::StripTrailingSlash) == QUrl(normalized).adjusted(QUrl::StripTrailingSlash)) {
+            m_search->setText(b.name);
+            goHome();
+            refresh(true);
+            showToast(QString("«%1» قبلاً ذخیره شده").arg(b.name), 3500);
+            return;
+        }
+    }
+    QString colId = suggestedCollection(clean, title);
+    if (!collectionName.isEmpty()) {
+        for (const Collection& c : std::as_const(m_collections))
+            if (c.name.compare(collectionName, Qt::CaseInsensitive) == 0) { colId = c.id; break; }
+    }
+    if (m_palette && m_palette->isVisible()) m_palette->dismiss();
+    QList<QPair<QString, QString>> cols{{QString(), QString("📂  بدون کالکشن")}};
+    for (const auto& c : std::as_const(m_collections))
+        cols << qMakePair(c.id, (c.emoji + "  " + c.name).trimmed());
+    m_quickAdd->open(normalized, cols, colId, title.trimmed());
+}
+
+void MainWindow::showStats() {
+    bringToFront();
+    const qint64 now = QDateTime::currentSecsSinceEpoch();
+    int active = 0, pinned = 0, tagged = 0, noted = 0, archived = 0, broken = 0, trashed = 0, stale = 0;
+    QHash<QString, int> domains;
+    QList<const Bookmark*> visited, staleItems;
+    for (const Bookmark& b : std::as_const(m_items)) {
+        if (b.trashedAt > 0) { ++trashed; continue; }
+        ++active;
+        if (b.pinned) ++pinned;
+        if (!b.tags.isEmpty()) ++tagged;
+        if (!b.note.isEmpty()) ++noted;
+        if (!b.archivePath.isEmpty()) ++archived;
+        if (b.health == HealthBroken || b.health == HealthRedirect) ++broken;
+        QString host = QUrl(b.url).host();
+        if (host.startsWith("www.")) host = host.mid(4);
+        domains[host]++;
+        if (b.visits > 0) visited << &b;
+        const qint64 ref = b.lastOpened > 0 ? b.lastOpened : b.created;
+        if (ref && now - ref >= 180LL * 86400) { ++stale; staleItems << &b; }
+    }
+    std::stable_sort(visited.begin(), visited.end(), [](const Bookmark* a, const Bookmark* b) { return a->visits > b->visits; });
+
+    QStringList top;
+    QList<QPair<QString, int>> domList;
+    for (auto it = domains.begin(); it != domains.end(); ++it) domList << qMakePair(it.key(), it.value());
+    std::stable_sort(domList.begin(), domList.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+    for (int i = 0; i < qMin(5, int(domList.size())); ++i)
+        top << QString("  %1. %2 — %3 لینک").arg(i + 1).arg(domList[i].first).arg(domList[i].second);
+
+    QStringList topVisited;
+    for (int i = 0; i < qMin(5, int(visited.size())); ++i)
+        topVisited << QString("  %1. %2 (%3 بار)").arg(i + 1).arg(visited[i]->name.left(42)).arg(visited[i]->visits);
+
+    QString text;
+    text += QString("📊  آمار لینک‌ها\n\n");
+    text += QString("کل لینک‌های فعال: %1   (📌 سنجاق‌شده: %2   🗑 در زباله‌دان: %3)\n").arg(active).arg(pinned).arg(trashed);
+    text += QString("با تگ: %1   •   با یادداشت: %2   •   نسخهٔ آفلاین: %3\n").arg(tagged).arg(noted).arg(archived);
+    text += QString("⚠️ مشکل‌دار (خراب یا ریدایرکت): %1\n\n").arg(broken);
+    if (!top.isEmpty()) text += "پرداوم‌ترین دامنه‌ها:\n" + top.join("\n") + "\n\n";
+    if (!topVisited.isEmpty()) text += "پربازدیدترین‌ها:\n" + topVisited.join("\n") + "\n\n";
+    text += QString("لینک‌های قدیمی و بلااستفاده (بیش از ۶ ماه باز نشده‌اند): %1 تا\n").arg(stale);
+    text += "با «نمایش قدیمی‌ها» می‌تونی یک‌جا ببینیشون و پاکشون کنی (می‌رن زباله‌دان و قابل برگشتنن).";
+
+    QMessageBox box(this);
+    box.setWindowTitle("آمار و بینش");
+    box.setText(text);
+    box.setIcon(QMessageBox::Information);
+    QPushButton* showStale = box.addButton("نمایش قدیمی‌ها", QMessageBox::ActionRole);
+    box.addButton("بستن", QMessageBox::RejectRole);
+    box.exec();
+    if (box.clickedButton() == showStale) {
+        goHome();
+        m_filterMode = 0;
+        if (m_filter) m_filter->setCurrent(0);
+        m_search->setText(QStringLiteral("is:stale"));
+        refresh(true);
+        smoothScrollTo(0);
+    }
+}
+
+void MainWindow::showSimilar(const QString& id) {
+    const int self = indexOf(id);
+    if (self < 0) return;
+    const Bookmark& me = m_items[self];
+    auto hostOf = [](const QString& u) {
+        QString h = QUrl(u).host();
+        if (h.startsWith("www.")) h = h.mid(4);
+        return h.toLower();
+    };
+    const QString myHost = hostOf(me.url);
+    QSet<QString> myWords;
+    for (const QString& w : normQ(me.name).split(QLatin1Char(' '))) myWords.insert(w);
+    struct Cand { int idx; int score; };
+    QList<Cand> cands;
+    for (int i = 0; i < m_items.size(); ++i) {
+        if (i == self) continue;
+        const Bookmark& b = m_items[i];
+        if (b.trashedAt > 0) continue;
+        int score = 0;
+        if (hostOf(b.url) == myHost && !myHost.isEmpty()) score += 2;
+        QSet<QString> words;
+        for (const QString& w : normQ(b.name).split(QLatin1Char(' '))) words.insert(w);
+        int shared = 0;
+        for (const QString& w : words)
+            if (w.size() > 2 && myWords.contains(w)) ++shared;
+        score += shared * 2;
+        if (score >= 3) cands << Cand{i, score};
+    }
+    if (cands.isEmpty()) {
+        showToast("لینک مشابهی پیدا نشد", 2800);
+        return;
+    }
+    std::stable_sort(cands.begin(), cands.end(), [&](const Cand& a, const Cand& b) {
+        if (a.score != b.score) return a.score > b.score;
+        return m_items[a.idx].created > m_items[b.idx].created;
+    });
+    if (cands.size() > 15) cands.resize(15);
+
+    QStringList lines;
+    for (const Cand& c : cands) {
+        const Bookmark& b = m_items[c.idx];
+        lines << QString("•  %1\n   %2").arg(b.name.left(60), b.url.left(90));
+    }
+    const QString text = QString("لینک‌های مشابه یا هم‌دامنه با «%1»:\n\n%2")
+                             .arg(me.name.left(50), lines.join("\n"));
+    QMessageBox box(this);
+    box.setWindowTitle("لینک‌های مشابه");
+    box.setText(text);
+    box.setIcon(QMessageBox::Information);
+    QPushButton* trashBtn = box.addButton("همه به زباله‌دان (به‌جز سنجاق‌شده‌ها)", QMessageBox::ActionRole);
+    box.addButton("بستن", QMessageBox::RejectRole);
+    box.exec();
+    if (box.clickedButton() != trashBtn) return;
+
+    const qint64 now = QDateTime::currentSecsSinceEpoch();
+    int n = 0;
+    for (const Cand& c : cands) {
+        Bookmark& b = m_items[c.idx];
+        if (b.pinned || b.trashedAt > 0) continue;
+        b.trashedAt = now;
+        ++n;
+    }
+    if (n == 0) { showToast("چیزی برای انتقال نبود", 2500); return; }
+    persist();
+    refreshCollections();
+    refresh(true);
+    showToast(QString("%1 لینک مشابه به زباله‌دان رفت (از زباله‌دان قابل برگشتنن)").arg(n), 3500);
+}
+
+void MainWindow::aiSummarize(const QString& id) {
+    const int i = indexOf(id);
+    if (i < 0) return;
+    const Bookmark b = m_items[i];
+    QSettings st;
+    const QString key = st.value("aiApiKey").toString().trimmed();
+    if (key.isEmpty()) {
+        showToast("اول کلید API رو توی تنظیمات، بخش «هوش مصنوعی» بذار", 4000);
+        return;
+    }
+    if (m_aiBusy) { showToast("یه درخواست AI الان در حال انجامه...", 2500); return; }
+    QString base = st.value("aiApiBase", QStringLiteral("https://api.openai.com/v1")).toString().trimmed();
+    if (base.isEmpty()) base = QStringLiteral("https://api.openai.com/v1");
+    while (base.endsWith(QLatin1Char('/'))) base.chop(1);
+    const QString model = st.value("aiApiModel", QStringLiteral("gpt-4o-mini")).toString().trimmed();
+
+    QString text;
+    if (!b.archivePath.isEmpty() && QFile::exists(b.archivePath)) {
+        QFile f(b.archivePath);
+        if (f.open(QIODevice::ReadOnly)) {
+            QString html = QString::fromUtf8(f.readAll());
+            html.replace(QRegularExpression("<script[^>]*>.*?</script>", QRegularExpression::DotMatchesEverythingOption), " ");
+            html.replace(QRegularExpression("<style[^>]*>.*?</style>", QRegularExpression::DotMatchesEverythingOption), " ");
+            html.replace(QRegularExpression("<[^>]*>"), " ");
+            text = html.simplified();
+        }
+    }
+    if (text.size() < 200) text = b.name + "\n" + b.url;
+    text = text.left(3500);
+
+    const QString system =
+        "You are a bookmark assistant. Read the page text and reply with ONLY a JSON object like "
+        "{\"summary\":\"2-3 sentence summary in Persian (Farsi)\",\"tags\":[\"tag1\",\"tag2\"]} "
+        "with up to 5 short Persian tags. No markdown, no extra text.";
+    const QJsonObject payload{
+        {"model", model.isEmpty() ? QStringLiteral("gpt-4o-mini") : model},
+        {"temperature", 0.3},
+        {"messages", QJsonArray{
+             QJsonObject{{"role", "system"}, {"content", system}},
+             QJsonObject{{"role", "user"}, {"content", b.name + "\n" + text}},
+         }},
+    };
+    if (!m_aiNam) m_aiNam = new QNetworkAccessManager(this);
+    QNetworkRequest req(QUrl(base + "/chat/completions"));
+    req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+    req.setRawHeader("Authorization", "Bearer " + key.toUtf8());
+    req.setTransferTimeout(60000);
+    m_aiBusy = true;
+    showToast("🤖 در حال گرفتن خلاصه و تگ...", 3000);
+    auto* reply = m_aiNam->post(req, QJsonDocument(payload).toJson());
+    connect(reply, &QNetworkReply::finished, this, [this, reply, id] {
+        m_aiBusy = false;
+        reply->deleteLater();
+        const int code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (reply->error() != QNetworkReply::NoError) {
+            showToast(QString("خطای AI (HTTP %1). کلید یا آدرس API رو چک کن.").arg(code ? code : -1), 4000);
+            return;
+        }
+        const QJsonDocument doc = QJsonDocument::fromJson(reply->readAll());
+        const QJsonArray choices = doc.object()["choices"].toArray();
+        if (choices.isEmpty()) { showToast("پاسخ خالی از سرور AI", 3500); return; }
+        const QString content = choices.first().toObject()["message"].toObject()["content"].toString();
+        const int open = content.indexOf(QLatin1Char('{'));
+        const int close = content.lastIndexOf(QLatin1Char('}'));
+        if (open < 0 || close <= open) { showToast("پاسخ AI قابل خواندن نبود", 3500); return; }
+        const QJsonDocument inner = QJsonDocument::fromJson(QStringView(content).mid(open, close - open + 1).toUtf8());
+        if (!inner.isObject()) { showToast("پاسخ AI قابل خواندن نبود", 3500); return; }
+        const QString summary = inner.object()["summary"].toString().trimmed();
+        const int j = indexOf(id);
+        if (j < 0) return;
+        QStringList newTags;
+        for (const auto& v : inner.object()["tags"].toArray()) {
+            const QString t = v.toString().trimmed();
+            if (!t.isEmpty() && !newTags.contains(t)) newTags << t;
+        }
+        if (!summary.isEmpty())
+            m_items[j].note = m_items[j].note.isEmpty() ? summary : summary + "\n\n" + m_items[j].note;
+        for (const QString& t : newTags)
+            if (!m_items[j].tags.contains(t)) m_items[j].tags << t;
+        persist();
+        if (auto* c = m_cards.value(id)) c->setBookmark(m_items[j]);
+        refresh(true);
+        showToast(QString("🤖 خلاصه اضافه شد و %1 تگ پیشنهاد شد").arg(newTags.size()), 3500);
+    });
 }
 
 void MainWindow::mergeRemote(const SyncData& d) {
@@ -803,7 +1117,7 @@ void MainWindow::setUpdateStatus(const QString& text) {
 QString MainWindow::updateStatusText() const {
     const QString cur = UpdateChecker::currentVersion();
     if (m_updater && m_updater->lastUpdate().isValid())
-        return QStringLiteral("✨ نسخهٔ %1 آماده‌ست (نسفهٔ فعلی: %2)").arg(m_updater->lastUpdate().version, cur);
+        return QStringLiteral("✨ نسخهٔ %1 آماده‌ست (نسخهٔ فعلی: %2)").arg(m_updater->lastUpdate().version, cur);
     if (m_updateLastCheck > 0) {
         const QString when = QDateTime::fromSecsSinceEpoch(m_updateLastCheck).toString(QStringLiteral("yyyy/MM/dd  HH:mm"));
         return QStringLiteral("به‌روزی ✓  ·  نسخهٔ %1  ·  آخرین بررسی: %2").arg(cur, when);

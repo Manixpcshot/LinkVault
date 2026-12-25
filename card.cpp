@@ -206,11 +206,18 @@ void BookmarkCard::setBookmark(const Bookmark& b) {
     m_date = relTime(b.created);
     m_health = b.health;
     m_remindAt = b.remindAt;
+    m_tags = b.tags;
+    m_hasNote = !b.note.isEmpty();
+    m_hasArchive = !b.archivePath.isEmpty() && QFile::exists(b.archivePath);
+    m_trashed = b.trashedAt > 0;
+    m_removing = false;                    // a card restored from trash must be able to re-appear
     QString tip = b.name + "\n" + b.url;
     if (b.health == HealthBroken) tip += QString::fromUtf8("\n⚠️ این لینک دیگه باز نمیشه (پیدا نشد)");
     else if (b.health == HealthRedirect) tip += QString::fromUtf8("\n↪ منتقل شده به: ") + b.redirectTo;
     if (b.remindAt > 0)
         tip += QString::fromUtf8("\n⏰ یادآوری: ") + QDateTime::fromSecsSinceEpoch(b.remindAt).toString("yyyy/MM/dd  HH:mm");
+    if (!b.tags.isEmpty()) tip += QString::fromUtf8("\n🏷 ") + b.tags.join(QStringLiteral("  "));
+    if (!b.note.isEmpty()) tip += QString::fromUtf8("\n📝 ") + b.note.left(160);
     setToolTip(tip);
 
     if (b.pinned != m_pinned || !m_initialized) {
@@ -426,6 +433,13 @@ void BookmarkCard::paintEvent(QPaintEvent*) {
             QColor bg = tc; bg.setAlpha(m_dark ? 55 : 32);
             chip(m_tag, bg, m_dark ? tc.lighter(150) : tc.darker(130));
         }
+        if (m_hasNote) chip(QString::fromUtf8("📝"), c.chip, c.muted);
+        for (int ti = 0; ti < qMin(2, int(m_tags.size())); ++ti) {
+            QColor bg = c.accent; bg.setAlpha(m_dark ? 46 : 28);
+            chip(QStringLiteral("#") + m_tags[ti], bg, c.accent);
+        }
+        if (m_tags.size() > 2)
+            chip(QStringLiteral("+%1").arg(m_tags.size() - 2), c.chip, c.muted);
     }
 
     // ---- name (with search highlight) ----
@@ -651,18 +665,33 @@ void BookmarkCard::contextMenuEvent(QContextMenuEvent* e) { if (!m_removing) sho
 void BookmarkCard::showMenu(const QPoint& globalPos) {
     QMenu m(this);
     auto* open = m.addAction("🌐  باز کردن");
+    if (m_trashed) {                       // trash view: restore / erase for good
+        auto* restore = m.addAction("↩  برگرداندن");
+        auto* purge = m.addAction("🗑  حذف همیشگی");
+        QAction* tact = m.exec(globalPos);
+        if (tact == open) emit openRequested(m_id);
+        else if (tact == restore) emit restoreRequested(m_id);
+        else if (tact == purge) emit purgeRequested(m_id);
+        return;
+    }
     auto* pin  = m.addAction(m_pinned ? "📍  برداشتن سنجاق" : "📌  سنجاق کردن");
     auto* edit = m.addAction("✏️  ویرایش");
     auto* copy = m.addAction("📋  کپی لینک");
+    auto* tags = m.addAction("🏷  تگ‌ها...");
+    auto* similar = m.addAction("🔗  لینک‌های مشابه");
+    QAction* archive = m_hasArchive ? m.addAction("📄  نسخهٔ آفلاین صفحه") : nullptr;
     auto* refr = m.addAction("🔄  گرفتن دوباره‌ی عکس");
     if (menuHook()) { m.addSeparator(); menuHook()(m, m_id); }
     m.addSeparator();
-    auto* del = m.addAction("🗑  حذف");
+    auto* del = m.addAction("🗑  حذف (به زباله‌دان)");
     QAction* act = m.exec(globalPos);
     if (act == open) emit openRequested(m_id);
     else if (act == pin) emit pinToggleRequested(m_id);
     else if (act == edit) emit editRequested(m_id);
     else if (act == copy) emit copyRequested(m_id);
+    else if (act == tags) emit tagEditRequested(m_id);
+    else if (act == similar) emit similarRequested(m_id);
+    else if (archive && act == archive) emit archiveRequested(m_id);
     else if (act == refr) emit refreshRequested(m_id);
     else if (act == del) emit deleteRequested(m_id);
 }

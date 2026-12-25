@@ -194,13 +194,13 @@ QuickAddPanel::QuickAddPanel(QWidget* parent) : FloatingPanel(parent) {
     connect(m_successAnim, &QVariantAnimation::valueChanged, this, [this](const QVariant& v) { m_success = v.toReal(); update(); });
 }
 
-void QuickAddPanel::open(const QString& url, const QList<QPair<QString, QString>>& collections, const QString& current) {
+void QuickAddPanel::open(const QString& url, const QList<QPair<QString, QString>>& collections, const QString& current, const QString& name) {
     m_success = 0;
     m_savedName.clear();
     m_form->show();
     m_error->clear();
     m_url->setText(url);
-    m_name->clear();
+    m_name->setText(name);
     m_collection->clear();
     for (const auto& c : collections) m_collection->addItem(c.second, c.first);
     const int idx = m_collection->findData(current);
@@ -212,6 +212,7 @@ void QuickAddPanel::open(const QString& url, const QList<QPair<QString, QString>
     popup(pos, 26);
     (url.isEmpty() ? m_url : m_name)->setFocus();
     if (url.isEmpty()) m_url->selectAll();
+    else if (name.isEmpty()) m_name->selectAll();
 }
 
 bool QuickAddPanel::eventFilter(QObject* o, QEvent* e) {

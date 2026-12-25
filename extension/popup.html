@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <style>
+    body { font-family: Tahoma, sans-serif; width: 320px; margin: 0; padding: 12px; background: #fff; color: #1a1a2e; }
+    h1 { font-size: 14px; margin: 0 0 10px; }
+    label { display: block; font-size: 12px; color: #555; margin: 8px 0 4px; }
+    input { width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid #ccc; border-radius: 6px; font-size: 13px; }
+    button { margin-top: 12px; width: 100%; padding: 8px; border: 0; border-radius: 8px; background: #4f6bed; color: #fff; font-size: 14px; cursor: pointer; }
+    button:hover { background: #3f5bd6; }
+    .hint { font-size: 11px; color: #888; margin-top: 8px; line-height: 1.6; }
+  </style>
+</head>
+<body>
+  <h1>🔖 ذخیره در LinkVault</h1>
+  <label for="title">عنوان</label>
+  <input id="title" type="text" />
+  <label for="url">لینک</label>
+  <input id="url" type="text" dir="ltr" />
+  <label for="collection">کالکشن (اختیاری — نام کالکشن در LinkVault)</label>
+  <input id="collection" type="text" placeholder="مثلاً: آموزش" />
+  <button id="save">ذخیره در LinkVault</button>
+  <div class="hint">LinkVault باز می‌شه و پنل «افزودن سریع» با این اطلاعات پر شده منتظر تأییده. اگه لینک قبلاً ذخیره شده باشه، LinkVault همون رو نشونت می‌ده.</div>
+  <script src="popup.js"></script>
+</body>
+</html>

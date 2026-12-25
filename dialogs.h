@@ -3,6 +3,8 @@
 #include <QDateTime>
 #include <QUrl>
 class QLineEdit;
+class QPlainTextEdit;
+class QCheckBox;
 class QLabel;
 class QPushButton;
 class QDateTimeEdit;
@@ -14,13 +16,18 @@ bool isWebUrl(const QUrl& u);
 class BookmarkDialog : public QDialog {
     Q_OBJECT
 public:
-    BookmarkDialog(QWidget* parent, const QString& title, const QString& url = {}, const QString& name = {});
+    BookmarkDialog(QWidget* parent, const QString& title, const QString& url = {}, const QString& name = {},
+                   const QStringList& tags = {}, const QString& note = {});
     QString url() const;
     QString name() const;
+    QStringList tags() const;
+    QString note() const;
     void accept() override;
 private:
     QLineEdit* m_url;
     QLineEdit* m_name;
+    QLineEdit* m_tags;
+    QPlainTextEdit* m_note;
     QLabel* m_error;
 };
 
@@ -28,12 +35,16 @@ private:
 class CollectionDialog : public QDialog {
     Q_OBJECT
 public:
-    CollectionDialog(QWidget* parent, const QString& title, const QString& name = {}, const QString& emoji = {});
+    CollectionDialog(QWidget* parent, const QString& title, const QString& name = {}, const QString& emoji = {},
+                       const QString& smartRule = {});
     QString name() const;
     QString emoji() const { return m_emoji; }
+    QString smartRule() const;
     void accept() override;
 private:
     QLineEdit* m_name;
+    QCheckBox* m_smart;
+    QLineEdit* m_rule;
     QLabel* m_error;
     QString m_emoji;
     QList<QPushButton*> m_emojiBtns;
