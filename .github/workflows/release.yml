@@ -110,16 +110,23 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-ChildItem dist | Select-Object Name, Length
 
-      - name: Build log tail (job summary)
+      - name: Diagnostics (log tail via annotations)
         if: always()
         shell: pwsh
         run: |
+          "## Build log (tail)" | Out-File -Append $env:GITHUB_STEP_SUMMARY -Encoding utf8
+          "::error::DIAG pwd=$PWD"
+          Get-ChildItem -Name | ForEach-Object { "::error::DIAG workspace: $_" }
+          where.exe g++ 2>&1 | ForEach-Object { "::error::DIAG where g++: $_" }
+          where.exe cmake 2>&1 | ForEach-Object { "::error::DIAG where cmake: $_" }
+          where.exe cl 2>&1 | ForEach-Object { "::error::DIAG where cl: $_" }
           if (Test-Path build.log) {
-            "## Build log (tail)" | Out-File -Append $env:GITHUB_STEP_SUMMARY -Encoding utf8
-            "``````" | Out-File -Append $env:GITHUB_STEP_SUMMARY -Encoding utf8
+            Get-Content build.log -Tail 30 | ForEach-Object { "::error::LOG $_" }
             Get-Content build.log -Tail 250 | Out-File -Append $env:GITHUB_STEP_SUMMARY -Encoding utf8
-            "``````" | Out-File -Append $env:GITHUB_STEP_SUMMARY -Encoding utf8
+          } else {
+            "::error::DIAG build.log MISSING"
           }
+          if (Test-Path build) { Get-ChildItem build -Name | ForEach-Object { "::error::DIAG build/: $_" } }
 
       - name: Install Inno Setup
         shell: pwsh
