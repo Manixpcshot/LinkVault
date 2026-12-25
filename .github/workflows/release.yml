@@ -93,16 +93,33 @@ jobs:
       - name: Build (Release) and deploy Qt DLLs
         shell: pwsh
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=C:\Qt\6.8.3\mingw_64
+          "=== toolchain ===" | Tee-Object build.log
+          cmake --version 2>&1 | Tee-Object -Append build.log
+          g++ --version 2>&1 | Tee-Object -Append build.log
+          "=== configure ===" | Tee-Object -Append build.log
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=C:\Qt\6.8.3\mingw_64 2>&1 | Tee-Object -Append build.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cmake --build build --config Release --parallel
+          "=== build ===" | Tee-Object -Append build.log
+          cmake --build build --config Release --parallel 2>&1 | Tee-Object -Append build.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not (Test-Path build\LinkVault.exe)) { throw "LinkVault.exe was not produced" }
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item build\LinkVault.exe dist\
-          & C:\Qt\6.8.3\mingw_64\bin\windeployqt.exe --release --no-translations --compiler-runtime dist\LinkVault.exe
+          "=== windeployqt ===" | Tee-Object -Append build.log
+          & C:\Qt\6.8.3\mingw_64\bin\windeployqt.exe --release --no-translations --compiler-runtime dist\LinkVault.exe 2>&1 | Tee-Object -Append build.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-ChildItem dist | Select-Object Name, Length
+
+      - name: Build log tail (job summary)
+        if: always()
+        shell: pwsh
+        run: |
+          if (Test-Path build.log) {
+            "## Build log (tail)" | Out-File -Append $env:GITHUB_STEP_SUMMARY -Encoding utf8
+            "``````" | Out-File -Append $env:GITHUB_STEP_SUMMARY -Encoding utf8
+            Get-Content build.log -Tail 250 | Out-File -Append $env:GITHUB_STEP_SUMMARY -Encoding utf8
+            "``````" | Out-File -Append $env:GITHUB_STEP_SUMMARY -Encoding utf8
+          }
 
       - name: Install Inno Setup
         shell: pwsh
