@@ -14,7 +14,7 @@
 #include <QVersionNumber>
 
 #ifndef LINKVAULT_VERSION
-#  define LINKVAULT_VERSION "3.3"   // fallback; CMake injects the real one from project(VERSION ...)
+#  define LINKVAULT_VERSION "3.4"   // fallback; CMake injects the real one from project(VERSION ...)
 #endif
 
 namespace {

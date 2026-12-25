@@ -16,6 +16,8 @@ class SegmentedControl;
 struct SettingsState {
     int themeMode = 0;
     int accent = 0;               // Theme accent preset (v3.3)
+    int bgScheme = 0;             // background shell (v3.4)
+    int radius = 1;               // corner roundness 0/1/2 (v3.4)
     bool autoStart = false, animations = true, minimizeOnOpen = false, useClipboard = true;
     bool mica = false, micaSupported = false;
     bool closeToTray = false;
@@ -45,6 +47,8 @@ signals:
     void backRequested();
     void themeModeChanged(int mode);          // 0 light, 1 dark, 2 system
     void accentChanged(int index);            // Theme accent preset (v3.3)
+    void bgSchemeChanged(int index);          // background shell (v3.4)
+    void radiusChanged(int index);            // corner roundness (v3.4)
     void autoStartChanged(bool on);
     void animationsChanged(bool on);
     void minimizeOnOpenChanged(bool on);
@@ -97,6 +101,8 @@ private:
     QComboBox* m_aiPreset = nullptr;
     QComboBox* m_aiModelCombo = nullptr;
     QLabel* m_aiStatus = nullptr;
+    QComboBox* m_bgSchemeCombo = nullptr;
+    SegmentedControl* m_radiusSeg = nullptr;
     QList<QPushButton*> m_accentBtns;
     QLabel* m_syncDesc = nullptr;
     QPushButton* m_syncChoose = nullptr;

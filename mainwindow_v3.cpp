@@ -114,6 +114,8 @@ SettingsState MainWindow::settingsState() const {
     SettingsState s;
     s.themeMode = m_themeMode;
     s.accent = m_accent;
+    s.bgScheme = m_bgScheme;
+    s.radius = m_radius;
     s.autoStart = AutoStart::isEnabled();
     s.animations = Theme::animations();
     s.minimizeOnOpen = m_minimizeOnOpen;
@@ -573,6 +575,8 @@ QList<PaletteItem> MainWindow::paletteQuery(const QString& text) {
             {"dark", "🌙", "تم شب", ""},
             {"system", "💻", "تم هماهنگ با سیستم", ""},
             {"mica", "🪟", "روشن / خاموش کردن پس‌زمینه‌ی شیشه‌ای", ""},
+            {"nextaccent", "🎨", "رنگ تأکیدی بعدی", ""},
+            {"nextshell", "🖼", "پوستهٔ پس‌زمینهٔ بعدی", ""},
             {"check", "🔍", "بررسی سلامت همه‌ی لینک‌ها", ""},
             {"problems", "⚠️", "نمایش لینک‌های مشکل‌دار", ""},
             {"sync", "☁️", "سینک الان", ""},
@@ -681,6 +685,20 @@ void MainWindow::onPaletteActivated(const PaletteItem& item, bool copyOnly) {
         QSettings().setValue("mica", m_mica);
         updateMaterial();
         showToast(m_mica ? "🪟  پس‌زمینه‌ی شیشه‌ای روشن شد" : "پس‌زمینه‌ی شیشه‌ای خاموش شد");
+    } else if (k == "nextaccent") {
+        int n = 0; const Theme::AccentPreset* presets = Theme::accentPresets(&n);
+        m_accent = (m_accent + 1) % n;
+        Theme::setAccent(m_accent);
+        QSettings().setValue("accent", m_accent);
+        applyTheme(true);
+        showToast(QString("🎨  رنگ تأکیدی: %1").arg(QString::fromUtf8(presets[m_accent].name)));
+    } else if (k == "nextshell") {
+        int n = 0; const Theme::BgScheme* schemes = Theme::bgSchemes(&n);
+        m_bgScheme = (m_bgScheme + 1) % n;
+        Theme::setBgScheme(m_bgScheme);
+        QSettings().setValue("bgScheme", m_bgScheme);
+        applyTheme(true);
+        showToast(QString("🖼  پوسته: %1").arg(QString::fromUtf8(schemes[m_bgScheme].name)));
     } else if (k == "check") { checkLinks(true); }
     else if (k == "problems") {
         front();

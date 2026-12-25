@@ -87,9 +87,10 @@ SettingsPage::SettingsPage(QWidget* parent) : QWidget(parent) {
     addRow(body, "تم برنامه", "روشن، تیره یا هماهنگ با تم ویندوز", m_theme);
     {   // accent swatches (v3.3): round color buttons, one accent for the whole UI
         auto* accentBox = new QWidget;
-        auto* ah = new QHBoxLayout(accentBox);
+        auto* ah = new QGridLayout(accentBox);
         ah->setContentsMargins(0, 0, 0, 0);
-        ah->setSpacing(8);
+        ah->setHorizontalSpacing(8);
+        ah->setVerticalSpacing(8);
         auto* group = new QButtonGroup(this);
         group->setExclusive(true);
         int nAccent = 0;
@@ -97,22 +98,37 @@ SettingsPage::SettingsPage(QWidget* parent) : QWidget(parent) {
         for (int i = 0; i < nAccent; ++i) {
             auto* b = new QPushButton(accentBox);
             b->setCheckable(true);
-            b->setFixedSize(34, 34);
+            b->setFixedSize(30, 30);
             b->setCursor(Qt::PointingHandCursor);
             b->setToolTip(QString::fromUtf8(presets[i].name));
             const QString hex = QString::fromLatin1(presets[i].dark);
             b->setStyleSheet("QPushButton { background: " + hex + "; border: 2px solid " + hex +
-                             "; border-radius: 17px; padding: 0; }"
+                             "; border-radius: 15px; padding: 0; }"
                              "QPushButton:checked { border: 3px solid white; }"
                              "QPushButton:hover { border: 3px solid rgba(128,128,128,160); }");
             group->addButton(b, i);
-            ah->addWidget(b);
+            ah->addWidget(b, i / 6, i % 6);
             m_accentBtns << b;
         }
         connect(group, QOverload<int>::of(&QButtonGroup::idClicked), this, [this](int id) {
             if (!m_syncing) emit accentChanged(id);
         });
-        addRow(body, "رنگ تأکیدی", "بنفش، کهربایی، زمردی، صورتی و... — روی کل برنامه اعمال می‌شه", accentBox);
+        addRow(body, "رنگ تأکیدی", "۱۲ رنگ: بنفش، کهربایی، زمردی، صورتی، آبی، فیروزه‌ای، سرخ، نارنجی، لیمویی، نیلی، ارغوانی، رز", accentBox);
+        m_bgSchemeCombo = new QComboBox;
+        {
+            int nScheme = 0;
+            const Theme::BgScheme* schemes = Theme::bgSchemes(&nScheme);
+            for (int i = 0; i < nScheme; ++i)
+                m_bgSchemeCombo->addItem(QString::fromUtf8(schemes[i].name));
+        }
+        m_bgSchemeCombo->setToolTip("رنگ‌بندی پس‌زمینه و کارت‌ها (با رنگ تأکیدی ترکیب می‌شود)");
+        connect(m_bgSchemeCombo, QOverload<int>::of(&QComboBox::activated), this,
+                [this](int idx) { if (!m_syncing) emit bgSchemeChanged(idx); });
+        addRow(body, "پوستهٔ پس‌زمینه", "اقیانوس، جنگل، غروب، رز، نیمه‌شب، مونو و پیش‌فرض — در هر دو حالت روشن و تیره", m_bgSchemeCombo);
+        m_radiusSeg = new SegmentedControl({"تیز", "معمولی", "گرد"});
+        connect(m_radiusSeg, &SegmentedControl::currentChanged, this,
+                [this](int i) { if (!m_syncing) emit radiusChanged(i); });
+        addRow(body, "گردی لبه‌ها", "گوشهٔ کارت‌ها، دکمه‌ها و منوها چقدر گرد باشند", m_radiusSeg);
     }
     m_micaDesc = addRow(body, "پس‌زمینه‌ی شیشه‌ای (Mica)",
                         "رنگ‌های والپیپر ویندوز، محو و نرم، پشت برنامه دیده میشه", toggle(&m_mica, &SettingsPage::micaChanged));
@@ -447,6 +463,8 @@ void SettingsPage::sync(const SettingsState& s) {
         s.webdavUrl.isEmpty() ? QString("خالی بذار تا WebDAV خاموش بمونه و سینک پوشه‌ای کار کنه")
                               : QString("فعاله: %1").arg(s.webdavUrl));
     if (m_accentBtns.size() > s.accent && s.accent >= 0) m_accentBtns[s.accent]->setChecked(true);
+    if (m_bgSchemeCombo) m_bgSchemeCombo->setCurrentIndex(s.bgScheme);
+    if (m_radiusSeg) m_radiusSeg->setCurrent(s.radius, false);
     if (m_aiKey) m_aiKey->setText(s.aiApiKey);
     if (m_aiBase) m_aiBase->setText(s.aiApiBase);
     if (m_aiModelCombo) {

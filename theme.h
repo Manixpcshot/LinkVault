@@ -25,6 +25,11 @@ inline const AccentPreset* accentPresets(int* count = nullptr) {
         { "آبی",     "#0284C7", "#38BDF8" },  // 4 sky blue
         { "فیروزه‌ای", "#0D9488", "#2DD4BF" },// 5 teal
         { "سرخ",     "#DC2626", "#F87171" },  // 6 red
+        { "نارنجی",  "#EA580C", "#FB923C" },  // 7 orange
+        { "لیمویی",  "#65A30D", "#A3E635" },  // 8 lime
+        { "نیلی",    "#4F46E5", "#818CF8" },  // 9 indigo
+        { "ارغوانی", "#C026D3", "#E879F9" },  // 10 fuchsia
+        { "رز",      "#E11D48", "#FB7185" },  // 11 rose
     };
     if (count) *count = int(sizeof(kPresets) / sizeof(kPresets[0]));
     return kPresets;
@@ -71,14 +76,56 @@ inline constexpr int kSpring   = 540;  // switches / pins (with overshoot)
 inline int scaled(int ms) { return animations() ? ms : 1; }
 } // namespace Motion
 
+// ---- background shells (v3.4): tinted neutral palettes independent of the
+// accent. The accent/hover fields of the stored palettes are placeholders --
+// colors() always overwrites them from the active accent preset. ----
+struct BgScheme { const char* name; Colors light; Colors dark; };
+inline const BgScheme* bgSchemes(int* count = nullptr) {
+    static const BgScheme kSchemes[] = {
+        { "پیش‌فرض",
+          Colors{QColor("#F6F5FC"), QColor("#FFFFFF"), QColor("#E4E4F0"), QColor("#1E1F2B"), QColor("#767B8C"), QColor(), QColor(), QColor("#FFFFFF"), QColor(255, 255, 255, 215)},
+          Colors{QColor("#12131C"), QColor("#1C1E2A"), QColor("#2C2F3E"), QColor("#ECEDF4"), QColor("#8B90A3"), QColor(), QColor(), QColor("#1F2230"), QColor(30, 33, 48, 215)} },
+        { "اقیانوس",
+          Colors{QColor("#EDF2F9"), QColor("#FFFFFF"), QColor("#D3DFF0"), QColor("#16233A"), QColor("#68798F"), QColor(), QColor(), QColor("#F4F7FC"), QColor(255, 255, 255, 215)},
+          Colors{QColor("#0A1120"), QColor("#101A2E"), QColor("#223350"), QColor("#E6EDF9"), QColor("#8296B4"), QColor(), QColor(), QColor("#0D1526"), QColor(16, 24, 42, 215)} },
+        { "جنگل",
+          Colors{QColor("#EDF4EE"), QColor("#FFFFFF"), QColor("#CFE0D2"), QColor("#17301F"), QColor("#64806B"), QColor(), QColor(), QColor("#F2F7F2"), QColor(255, 255, 255, 215)},
+          Colors{QColor("#0B140F"), QColor("#111F17"), QColor("#20392A"), QColor("#E4F2E6"), QColor("#7E9C85"), QColor(), QColor(), QColor("#0D1911"), QColor(17, 31, 23, 215)} },
+        { "غروب",
+          Colors{QColor("#FBF1E7"), QColor("#FFFFFF"), QColor("#EDD9C6"), QColor("#3A2415"), QColor("#97755C"), QColor(), QColor(), QColor("#FCF6EF"), QColor(255, 255, 255, 215)},
+          Colors{QColor("#180F08"), QColor("#22170D"), QColor("#3B2A1A"), QColor("#F7E8D8"), QColor("#B08E71"), QColor(), QColor(), QColor("#1C120A"), QColor(34, 23, 13, 215)} },
+        { "رز",
+          Colors{QColor("#FBEEF3"), QColor("#FFFFFF"), QColor("#F2CFDD"), QColor("#3A1626"), QColor("#96687E"), QColor(), QColor(), QColor("#FCF3F6"), QColor(255, 255, 255, 215)},
+          Colors{QColor("#160B11"), QColor("#20111A"), QColor("#3A2230"), QColor("#F9E6EF"), QColor("#AC8299"), QColor(), QColor(), QColor("#1A0E16"), QColor(32, 17, 26, 215)} },
+        { "نیمه‌شب",
+          Colors{QColor("#E9ECF3"), QColor("#FFFFFF"), QColor("#CFD5E4"), QColor("#141826"), QColor("#6B7488"), QColor(), QColor(), QColor("#F3F5FA"), QColor(255, 255, 255, 215)},
+          Colors{QColor("#000000"), QColor("#0B0B0D"), QColor("#1F1F23"), QColor("#F2F2F5"), QColor("#8A8A93"), QColor(), QColor(), QColor("#101013"), QColor(10, 10, 12, 220)} },
+        { "مونو",
+          Colors{QColor("#F4F4F4"), QColor("#FFFFFF"), QColor("#DDDDDD"), QColor("#1C1C1C"), QColor("#767676"), QColor(), QColor(), QColor("#FFFFFF"), QColor(255, 255, 255, 215)},
+          Colors{QColor("#101010"), QColor("#1A1A1A"), QColor("#2C2C2C"), QColor("#ECECEC"), QColor("#909090"), QColor(), QColor(), QColor("#161616"), QColor(26, 26, 26, 215)} },
+    };
+    if (count) *count = int(sizeof(kSchemes) / sizeof(kSchemes[0]));
+    return kSchemes;
+}
+inline int& bgSchemeRef() { static int s = 0; return s; }
+inline int bgSchemeIndex() { return bgSchemeRef(); }
+inline void setBgScheme(int i) {
+    int n = 0; bgSchemes(&n);
+    bgSchemeRef() = qBound(0, i, n - 1);
+}
+
+// ---- corner roundness (v3.4): 0 sharp, 1 normal (default), 2 round ----
+inline int& radiusRef() { static int r = 1; return r; }
+inline int radiusIndex() { return radiusRef(); }
+inline void setRadius(int i) { radiusRef() = qBound(0, i, 2); }
+
 inline Colors colors(bool dark) {
+    const BgScheme& sch = bgSchemes()[bgSchemeRef()];
+    Colors c = dark ? sch.dark : sch.light;
     const QColor acc = accentColor(dark);
-    const QColor accHover = dark ? acc.lighter(115) : acc.darker(115);
-    return dark
-        ? Colors{QColor("#12131C"), QColor("#1C1E2A"), QColor("#2C2F3E"), QColor("#ECEDF4"), QColor("#8B90A3"),
-                 acc, accHover, QColor("#1F2230"), QColor(30, 33, 48, 215)}
-        : Colors{QColor("#F6F5FC"), QColor("#FFFFFF"), QColor("#E4E4F0"), QColor("#1E1F2B"), QColor("#767B8C"),
-                 acc, accHover, QColor("#FFFFFF"), QColor(255, 255, 255, 215)};
+    c.accent = acc;
+    c.accentHover = dark ? acc.lighter(115) : acc.darker(115);
+    return c;
 }
 inline Colors colors() { return colors(isDark()); }
 
@@ -167,6 +214,41 @@ QPushButton:disabled { color: @muted; }
     s.replace("@text", css(p.text));
     s.replace("@card", css(p.card));
     s.replace("@bg", css(p.bg));
+
+    // corner roundness (v3.4): later rules win over the base sheet above
+    const int radius = radiusRef();
+    if (radius != 1) {
+        struct Radii { int card, btn, input, search, menu, item, kbd, combo, list, emoji; };
+        const Radii r = radius == 0
+            ? Radii{12, 6, 8, 9, 9, 6, 5, 8, 6, 6}      // sharp
+            : Radii{28, 15, 17, 20, 20, 13, 10, 17, 15, 15};  // round
+        QString radii = QStringLiteral(
+            "#settingsCard { border-radius: @Rcpx; }"
+            "QPushButton { border-radius: @Rbpx; }"
+            "QPushButton#iconBtn { border-radius: @Ripx; }"
+            "QPushButton#sortBtn { border-radius: @Ripx; }"
+            "QLineEdit { border-radius: @Ripx; }"
+            "QLineEdit#search { border-radius: @Rspx; }"
+            "QLineEdit#paletteInput { border-radius: @Rspx; }"
+            "QComboBox, QDateTimeEdit { border-radius: @Ripx; }"
+            "QComboBox QAbstractItemView { border-radius: @Rlpx; }"
+            "QMenu { border-radius: @Rmpx; }"
+            "QMenu::item { border-radius: @Ritpx; }"
+            "#kbd { border-radius: @Rkpx; }"
+            "QPushButton#emojiBtn { border-radius: @Repx; }");
+        radii.replace(QStringLiteral("@Rc"), QString::number(r.card));
+        radii.replace(QStringLiteral("@Rb"), QString::number(r.btn));
+        radii.replace(QStringLiteral("@Rip"), QString::number(r.input + 1));
+        radii.replace(QStringLiteral("@Rit"), QString::number(r.item));
+        radii.replace(QStringLiteral("@Ri"), QString::number(r.input));
+        radii.replace(QStringLiteral("@Rsp"), QString::number(r.search));
+        radii.replace(QStringLiteral("@Rs"), QString::number(r.search));
+        radii.replace(QStringLiteral("@Rl"), QString::number(r.list));
+        radii.replace(QStringLiteral("@Rm"), QString::number(r.menu));
+        radii.replace(QStringLiteral("@Rk"), QString::number(r.kbd));
+        radii.replace(QStringLiteral("@Re"), QString::number(r.emoji));
+        s += radii;
+    }
     return s;
 }
 }

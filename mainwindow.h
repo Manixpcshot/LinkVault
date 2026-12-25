@@ -220,6 +220,8 @@ private:
     bool m_wasMaximized = false;  // state to return to when leaving full screen
     int m_themeMode = 0;          // 0 light, 1 dark, 2 follow system
     int m_accent = 0;             // Theme accent preset index (v3.3)
+    int m_bgScheme = 0;           // Theme background shell (v3.4)
+    int m_radius = 1;             // corner roundness 0 sharp / 1 normal / 2 round (v3.4)
     int m_sort = 0;               // 0 newest, 1 oldest, 2 name, 3 most opened, 4 recently opened
     int m_filterMode = 0;         // 0 all, 1 pinned only, 2 problems, 3 trash
     QString m_collectionFilter;   // empty = all collections
