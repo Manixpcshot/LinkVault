@@ -49,7 +49,7 @@ QString encodeField(const QString& s) { return QString::fromUtf8(QUrl::toPercent
 // so browsers/extensions can open lv://add?url=... and land in Quick Add.
 void registerProtocol() {
 #ifdef Q_OS_WIN
-    QSettings reg(HKEY_CURRENT_USER, QStringLiteral("Software\\Classes\\lv"), QSettings::NativeFormat);
+    QSettings reg(QStringLiteral("HKEY_CURRENT_USER\\Software\\Classes\\lv"), QSettings::NativeFormat);
     reg.setValue(QStringLiteral("."), QStringLiteral("URL:LinkVault Bookmark Protocol"));
     reg.setValue(QStringLiteral("URL Protocol"), QString());
     const QString exe = "\"" + QCoreApplication::applicationFilePath().replace(QLatin1Char('/'), QLatin1Char('\\')) + "\" \"%1\"";
@@ -109,7 +109,7 @@ int main(int argc, char** argv) {
             const QString msg = QString::fromUtf8(c->readAll()).trimmed();
             if (msg.startsWith(QStringLiteral("add\t"))) {
                 const QStringList parts = msg.split(QLatin1Char('\t'));
-                auto dec = [](const QString& part) { return QString::fromUtf8(QUrl::fromPercentEncoding(part.toUtf8())); };
+                auto dec = [](const QString& part) { return QUrl::fromPercentEncoding(part.toUtf8()); };
                 w.handleExternalAdd(dec(parts.value(1)), dec(parts.value(2)), dec(parts.value(3)));
             } else {
                 w.bringToFront();
