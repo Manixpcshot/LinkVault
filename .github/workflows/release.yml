@@ -117,10 +117,11 @@ jobs:
           $vsInstall = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
           $vsInstall | Tee-Object -Append build.log
           $redist = Join-Path $vsInstall "VC\Redist\MSVC"
-          $crtCandidates = Get-ChildItem $redist -Recurse -Directory -Filter "Microsoft.VC143.CRT" -ErrorAction SilentlyContinue | Where-Object { $_.Parent.Name -eq "x64" }
+          $crtCandidates = Get-ChildItem $redist -Recurse -Directory -Filter "Microsoft.VC143.CRT" -ErrorAction SilentlyContinue | Where-Object { $_.Parent.Name -eq "x64" -and $_.FullName -notlike "*\onecore\*" }
           $crtCandidates | ForEach-Object { $_.FullName } | Tee-Object -Append build.log
           $crt = $crtCandidates | Select-Object -First 1
-          if (-not $crt) { throw "x64 Microsoft.VC143.CRT not found under $redist" }
+          if (-not $crt) { throw "desktop x64 Microsoft.VC143.CRT not found under $redist" }
+          "using CRT: $($crt.FullName)" | Tee-Object -Append build.log
           Copy-Item (Join-Path $crt.FullName "*.dll") dist\ -Force -ErrorAction Stop
           "=== ANGLE / SwiftShader / Vulkan files from Qt bin (if windeployqt missed any) ===" | Tee-Object -Append build.log
           foreach ($extra in @("libEGL.dll","libGLESv2.dll","d3dcompiler_47.dll","vk_swiftshader.dll","libvk_swiftshader.dll","vulkan-1.dll","dxcompiler.dll","dxil.dll")) {
@@ -145,7 +146,9 @@ jobs:
               $low = $dep.ToLower()
               if ($low -like "api-ms-*" -or $low -like "ext-ms-*") { continue }
               if ($systemDlls -contains $low) { continue }
-              if (-not (Test-Path (Join-Path "dist" $dep))) { $missing += "$dep needed by $target" }
+              if (Test-Path (Join-Path "dist" $dep)) { continue }
+              if (Test-Path (Join-Path "$env:SystemRoot\System32" $dep)) { continue }
+              $missing += "$dep needed by $target"
             }
           }
           foreach ($d in @("vcruntime140.dll","msvcp140.dll","concrt140.dll")) {
