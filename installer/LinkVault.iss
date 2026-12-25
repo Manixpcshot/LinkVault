@@ -2,7 +2,9 @@
 ; Built by build_setup.bat  (or open this file in Inno Setup and press Compile after running build.bat)
 
 #define AppName    "LinkVault"
-#define AppVersion "3.0"
+#ifndef AppVersion
+#define AppVersion "3.1"
+#endif
 #define AppExe     "LinkVault.exe"
 #ifndef DistDir
   #define DistDir  "..\dist"

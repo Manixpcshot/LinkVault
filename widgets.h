@@ -124,7 +124,7 @@ private:
 // content grows/shrinks from its old rect to the new one while fading out.
 class ZoomOverlay : public QWidget {
 public:
-    ZoomOverlay(QWidget* parent, const QPixmap& shot, const QRectF& from, int ms = 420);
+    ZoomOverlay(QWidget* parent, const QPixmap& shot, const QRectF& from, int ms = 500);
 protected:
     void paintEvent(QPaintEvent*) override;
 private:

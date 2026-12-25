@@ -16,9 +16,10 @@ struct SettingsState {
     bool mica = false, micaSupported = false;
     bool closeToTray = false;
     bool linkCheck = true;
+    bool autoUpdate = true;
     bool hotkeysSupported = false;
     QKeySequence quickAddKey, paletteKey;
-    QString syncFolder, syncStatus, linkStatus;
+    QString syncFolder, syncStatus, linkStatus, updateStatus, appVersion;
     int total = 0, pinned = 0;
 };
 
@@ -30,6 +31,7 @@ public:
     void sync(const SettingsState& s);
     void setHotkeyError(int which, const QString& error);   // 1 quick add, 2 palette; empty = ok
     void setLinkStatus(const QString& text);
+    void setUpdateStatus(const QString& text);
     void setSyncStatus(const QString& folder, const QString& status);
 
 signals:
@@ -43,6 +45,8 @@ signals:
     void closeToTrayChanged(bool on);
     void linkCheckChanged(bool on);
     void checkLinksNowRequested();
+    void autoUpdateChanged(bool on);
+    void checkUpdateNowRequested();
     void quickAddKeyChanged(const QKeySequence& k);
     void paletteKeyChanged(const QKeySequence& k);
     void syncChooseRequested();
@@ -65,6 +69,8 @@ private:
     ToggleSwitch* m_clip;
     ToggleSwitch* m_tray;
     ToggleSwitch* m_check;
+    ToggleSwitch* m_autoUpdate = nullptr;
+    QLabel* m_updateStatus = nullptr;
     QLabel* m_linkStatus = nullptr;
     QKeySequenceEdit* m_quickKey = nullptr;
     QKeySequenceEdit* m_paletteKey = nullptr;
@@ -75,5 +81,6 @@ private:
     QPushButton* m_syncOff = nullptr;
     QPushButton* m_syncNow = nullptr;
     QLabel* m_stats = nullptr;
+    QLabel* m_about = nullptr;
     bool m_syncing = false;
 };

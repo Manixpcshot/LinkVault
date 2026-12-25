@@ -1,0 +1,181 @@
+# LinkVault release pipeline — the automation behind RELEASING.md:
+# every user-visible update ships as a new GitHub release.
+#
+#   * push a tag vX.Y          -> build on Windows, publish the release
+#   * workflow_dispatch        -> build only (sanity check before tagging),
+#                                 or publish too when "make_release" is ticked
+#
+# The auto-updater in the app follows these releases (see updater.cpp), so the
+# asset names and the vX.Y tag shape are a contract — don't rename casually.
+name: Build and Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      make_release:
+        description: "Publish a GitHub release for the CMakeLists version"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Determine version
+        id: ver
+        shell: pwsh
+        run: |
+          $version = $null
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            $version = $env:GITHUB_REF_NAME -replace '^v', ''
+          } else {
+            $cmake = Get-Content CMakeLists.txt -Raw
+            if ($cmake -match 'project\(LinkVault VERSION ([0-9]+(\.[0-9]+)*)') { $version = $Matches[1] }
+          }
+          if (-not $version) { throw "Could not determine the version (tag or CMakeLists)" }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "tag=v$version" >> $env:GITHUB_OUTPUT
+          Write-Host "Version: $version"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Cache Qt
+        id: qt-cache
+        uses: actions/cache@v4
+        with:
+          path: C:\Qt
+          key: qt-6.8.3-mingw1310-v1
+
+      - name: Install Qt 6.8.3 + MinGW + CMake + Ninja (aqtinstall)
+        if: steps.qt-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          pip install --upgrade aqtinstall
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m aqt install-qt windows desktop 6.8.3 win64_mingw --outputdir C:\Qt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m aqt install-tool windows desktop tools_mingw1310 qt.tools.win64_mingw1310 --outputdir C:\Qt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m aqt install-tool windows desktop tools_cmake qt.tools.cmake --outputdir C:\Qt
+          python -m aqt install-tool windows desktop tools_ninja qt.tools.ninja --outputdir C:\Qt
+
+      - name: Add Qt tools to PATH
+        shell: pwsh
+        run: |
+          $candidates = @(
+            "C:\Qt\6.8.3\mingw_64\bin",
+            "C:\Qt\Tools\mingw1310_64\bin",
+            "C:\Qt\Tools\CMake_64\bin",
+            "C:\Qt\Tools\Ninja"
+          )
+          foreach ($dir in $candidates) {
+            if (Test-Path $dir) { $dir >> $env:GITHUB_PATH }
+          }
+          Get-ChildItem C:\Qt\Tools -Directory -ErrorAction SilentlyContinue | ForEach-Object {
+            $bin = Join-Path $_.FullName "bin"
+            if (Test-Path $bin) { $bin >> $env:GITHUB_PATH }
+          }
+
+      - name: Build (Release) and deploy Qt DLLs
+        shell: pwsh
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=C:\Qt\6.8.3\mingw_64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build --config Release --parallel
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path build\LinkVault.exe)) { throw "LinkVault.exe was not produced" }
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item build\LinkVault.exe dist\
+          & C:\Qt\6.8.3\mingw_64\bin\windeployqt.exe --release --no-translations --compiler-runtime dist\LinkVault.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem dist | Select-Object Name, Length
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          $found = @(
+            "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+            "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
+          ) | Where-Object { Test-Path $_ }
+          if (-not $found) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: Build installer, portable zip and checksums
+        shell: pwsh
+        run: |
+          $version = "${{ steps.ver.outputs.version }}"
+          $iscc = @(
+            "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+            "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
+          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) { throw "ISCC.exe not found" }
+          & $iscc /Q "/DAppVersion=$version" installer\LinkVault.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $setup = "Setup\LinkVault-Setup-$version.exe"
+          if (-not (Test-Path $setup)) { throw "Installer $setup was not produced" }
+          $portable = "LinkVault-$version-windows-x64-portable.zip"
+          Compress-Archive -Path dist\* -DestinationPath $portable -Force
+          $lines = @()
+          foreach ($f in @($setup, $portable)) {
+            $hash = (Get-FileHash $f -Algorithm SHA256).Hash.ToLower()
+            $lines += "$hash  $(Split-Path $f -Leaf)"
+          }
+          $lines | Set-Content SHA256SUMS.txt -Encoding ascii
+          Get-ChildItem $setup, $portable, SHA256SUMS.txt | Select-Object Name, Length
+
+      - name: Prepare release notes from CHANGES.md
+        if: startsWith(github.ref, 'refs/tags/') || inputs.make_release
+        shell: pwsh
+        run: |
+          $version = "${{ steps.ver.outputs.version }}"
+          $text = Get-Content CHANGES.md -Raw
+          $start = $text.IndexOf("# LinkVault ${version}:")
+          if ($start -ge 0) {
+            $rest = $text.Substring($start)
+            $end = $rest.IndexOf("`n---")
+            $notes = if ($end -gt 0) { $rest.Substring(0, $end).Trim() } else { $rest.Trim() }
+          } else {
+            $notes = "LinkVault $version"
+          }
+          $notes | Set-Content release-notes.md -Encoding utf8
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: LinkVault-${{ steps.ver.outputs.version }}-windows-x64
+          path: |
+            Setup/LinkVault-Setup-${{ steps.ver.outputs.version }}.exe
+            LinkVault-${{ steps.ver.outputs.version }}-windows-x64-portable.zip
+            SHA256SUMS.txt
+          if-no-files-found: error
+
+      - name: Publish GitHub release
+        if: startsWith(github.ref, 'refs/tags/') || inputs.make_release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.ver.outputs.tag }}
+          name: LinkVault ${{ steps.ver.outputs.version }}
+          body_path: release-notes.md
+          files: |
+            Setup/LinkVault-Setup-${{ steps.ver.outputs.version }}.exe
+            LinkVault-${{ steps.ver.outputs.version }}-windows-x64-portable.zip
+            SHA256SUMS.txt
+          fail_on_unmatched_files: true

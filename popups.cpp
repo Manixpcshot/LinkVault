@@ -58,7 +58,7 @@ FloatingPanel::FloatingPanel(QWidget* parent) : QWidget(parent) {
     outer->setSpacing(10);
     m_body = outer;
 
-    m_anim = anim(this, 260, Theme::easeOut());
+    m_anim = anim(this, 340, Theme::easeOut());
     connect(m_anim, &QVariantAnimation::valueChanged, this, [this](const QVariant& v) {
         const qreal t = v.toReal();
         setWindowOpacity(qBound<qreal>(0, t, 1));
@@ -83,7 +83,7 @@ void FloatingPanel::popup(const QPoint& topLeft, int slideDy) {
         move(topLeft + QPoint(0, slideDy));
         show();
         m_anim->setEasingCurve(Theme::easeOut());
-        m_anim->setDuration(260);
+        m_anim->setDuration(340);
         m_anim->setStartValue(0.0);
         m_anim->setEndValue(1.0);
         m_anim->start();
@@ -102,7 +102,7 @@ void FloatingPanel::dismiss() {
     m_anim->stop();
     if (!Theme::animations()) { hide(); m_closing = false; emit dismissed(); return; }
     m_anim->setEasingCurve(Theme::easeIn());
-    m_anim->setDuration(160);
+    m_anim->setDuration(210);
     m_anim->setStartValue(windowOpacity());
     m_anim->setEndValue(0.0);
     m_dy = m_dy / 2;
@@ -190,7 +190,7 @@ QuickAddPanel::QuickAddPanel(QWidget* parent) : FloatingPanel(parent) {
     for (QWidget* w : {static_cast<QWidget*>(m_url), static_cast<QWidget*>(m_name), static_cast<QWidget*>(m_collection)})
         w->installEventFilter(this);
 
-    m_successAnim = anim(this, 520, Theme::easeSpring(1.4));
+    m_successAnim = anim(this, Theme::Motion::kSpring, Theme::easeSpring());
     connect(m_successAnim, &QVariantAnimation::valueChanged, this, [this](const QVariant& v) { m_success = v.toReal(); update(); });
 }
 
@@ -311,7 +311,7 @@ public:
     static constexpr int kRow = 52;
     explicit PaletteList(QWidget* parent = nullptr) : QWidget(parent) {
         setMouseTracking(true);
-        m_sel = anim(this, 150, Theme::easeOut());
+        m_sel = anim(this, 240, Theme::easeOut());
         connect(m_sel, &QVariantAnimation::valueChanged, this, [this](const QVariant& v) { m_selY = v.toReal(); update(); });
     }
     std::function<void(int)> onClick;

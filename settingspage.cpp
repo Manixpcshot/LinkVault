@@ -130,6 +130,15 @@ SettingsPage::SettingsPage(QWidget* parent) : QWidget(parent) {
                         "یه پوشه داخل OneDrive / Google Drive / Dropbox انتخاب کن تا لینک‌ها روی همه‌ی سیستم‌هات یکی باشن",
                         syncBtns);
 
+    // ---- updates ----
+    cl->addWidget(makeCard("🔄  به‌روزرسانی", &body));
+    addRow(body, "بررسی خودکار به‌روزرسانی", "روزی یک بار، بی‌صدا آخرین نسخه‌ی منتشرشده رو از گیت‌هاب چک می‌کنه",
+           toggle(&m_autoUpdate, &SettingsPage::autoUpdateChanged));
+    auto* updateNow = button("🔍  بررسی الان");
+    updateNow->setToolTip("همین حالا دنبال نسخه‌ی تازه بگرد");
+    connect(updateNow, &QPushButton::clicked, this, &SettingsPage::checkUpdateNowRequested);
+    m_updateStatus = addRow(body, "وضعیت", QString(), updateNow);
+
     // ---- data ----
     cl->addWidget(makeCard("💾  داده‌ها", &body));
     auto* folder = button("📁  باز کردن پوشه");
@@ -170,11 +179,11 @@ SettingsPage::SettingsPage(QWidget* parent) : QWidget(parent) {
     body->addLayout(grid);
 
     // ---- about ----
-    auto* about = new QLabel("LinkVault 3.0  ·  ساخته شده با C++ و Qt 6");
-    about->setObjectName("muted");
-    about->setAlignment(Qt::AlignCenter);
+    m_about = new QLabel("LinkVault  ·  ساخته شده با C++ و Qt 6");
+    m_about->setObjectName("muted");
+    m_about->setAlignment(Qt::AlignCenter);
     cl->addSpacing(4);
-    cl->addWidget(about);
+    cl->addWidget(m_about);
     cl->addStretch();
 }
 
@@ -211,7 +220,7 @@ QFrame* SettingsPage::makeCard(const QString& title, QVBoxLayout** body) {
     auto* f = new QFrame;
     f->setObjectName("settingsCard");
     auto* v = new QVBoxLayout(f);
-    v->setContentsMargins(22, 18, 22, 10);
+    v->setContentsMargins(24, 20, 24, 12);
     v->setSpacing(0);
     auto* t = new QLabel(title);
     t->setObjectName("cardTitle");
@@ -259,12 +268,16 @@ void SettingsPage::sync(const SettingsState& s) {
     if (!s.micaSupported) m_micaDesc->setText("فقط روی ویندوز، وقتی والپیپر تصویری داری در دسترسه");
     m_tray->setChecked(s.closeToTray);
     m_check->setChecked(s.linkCheck);
+    m_autoUpdate->setChecked(s.autoUpdate);
     m_quickKey->setKeySequence(s.quickAddKey);
     m_paletteKey->setKeySequence(s.paletteKey);
     m_quickKey->setEnabled(s.hotkeysSupported);
     m_paletteKey->setEnabled(s.hotkeysSupported);
     if (m_stats) m_stats->setText(QString("%1 لینک ذخیره شده  ·  %2 سنجاق‌شده").arg(s.total).arg(s.pinned));
+    if (m_about && !s.appVersion.isEmpty())
+        m_about->setText(QString("LinkVault %1  ·  ساخته شده با C++ و Qt 6").arg(s.appVersion));
     setLinkStatus(s.linkStatus);
+    setUpdateStatus(s.updateStatus);
     setSyncStatus(s.syncFolder, s.syncStatus);
     m_syncing = false;
 }
@@ -280,6 +293,10 @@ void SettingsPage::setHotkeyError(int which, const QString& error) {
 
 void SettingsPage::setLinkStatus(const QString& text) {
     if (m_linkStatus) m_linkStatus->setText(text.isEmpty() ? QString("همه‌ی لینک‌ها رو همین الان چک کن") : text);
+}
+
+void SettingsPage::setUpdateStatus(const QString& text) {
+    if (m_updateStatus) m_updateStatus->setText(text.isEmpty() ? QString("هنوز بررسی نشده") : text);
 }
 
 void SettingsPage::setSyncStatus(const QString& folder, const QString& status) {

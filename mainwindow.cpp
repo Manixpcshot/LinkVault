@@ -30,6 +30,7 @@
 #include <QScreen>
 #include <QSystemTrayIcon>
 #include <QCryptographicHash>
+#include <QProcess>
 #include <QPropertyAnimation>
 #include <QPushButton>
 #include <QRegularExpression>
@@ -104,6 +105,8 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     m_closeToTray = st.value("closeToTray", false).toBool();
     m_trayHintShown = st.value("trayHintShown", false).toBool();
     m_linkCheck = st.value("linkCheck", true).toBool();
+    m_autoUpdate = st.value("autoUpdate", true).toBool();
+    m_updateLastCheck = st.value("updateLastCheck", 0).toLongLong();
     m_quickKey = QKeySequence(st.value("hotkeyQuickAdd", "Ctrl+Alt+L").toString());
     m_paletteKey = QKeySequence(st.value("hotkeyPalette", "Ctrl+Alt+K").toString());
     m_collectionFilter = st.value("collectionFilter").toString();
@@ -227,6 +230,68 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
         if (m_sync->readRemote(remote)) mergeRemote(remote);
         m_sync->schedule();
     }
+
+    // ---- auto-update: check the latest GitHub release, at most once a day ----
+    m_updater = new UpdateChecker(this);
+    connect(m_updater, &UpdateChecker::updateAvailable, this, [this](const QString& version, bool manual) {
+        m_updateLastCheck = QDateTime::currentSecsSinceEpoch();
+        QSettings().setValue("updateLastCheck", m_updateLastCheck);
+        setUpdateStatus(updateStatusText());
+        const QString skipped = QSettings().value("updateSkippedVersion").toString();
+        if (!manual && version == skipped) return;            // user already said "later" for this one
+        if (!isVisible()) {                                   // quietly in the tray: balloon now, prompt on click
+            m_updatePromptPending = true;
+            if (m_tray && m_tray->isVisible() && QSystemTrayIcon::supportsMessages())
+                m_tray->showMessage(QStringLiteral("🔄  به‌روزرسانی جدید: نسخهٔ %1").arg(version),
+                                    QStringLiteral("برای دیدن تغییرات و نصب کلیک کن"), QSystemTrayIcon::Information, 12000);
+            return;
+        }
+        promptUpdate();
+    });
+    connect(m_updater, &UpdateChecker::upToDate, this, [this](bool manual) {
+        m_updateLastCheck = QDateTime::currentSecsSinceEpoch();
+        QSettings().setValue("updateLastCheck", m_updateLastCheck);
+        setUpdateStatus(updateStatusText());
+        if (manual) showToast(QStringLiteral("✓  برنامه به‌روزه (نسخهٔ %1)").arg(UpdateChecker::currentVersion()));
+    });
+    connect(m_updater, &UpdateChecker::checkFailed, this, [this](const QString&, bool manual) {
+        setUpdateStatus(updateStatusText());
+        if (manual) showToast(QStringLiteral("بررسی به‌روزرسانی انجام نشد؛ اتصال اینترنت رو چک کن"), 3500);
+    });
+    connect(m_updater, &UpdateChecker::downloadProgress, this, [this](qint64 received, qint64 total) {
+        if (!m_updateProgress) return;
+        if (total > 0) {
+            m_updateProgress->setRange(0, int(total / (1024 * 1024) + 1));
+            m_updateProgress->setValue(int(received / (1024 * 1024)));
+            m_updateProgress->setLabelText(QStringLiteral("در حال دانلود به‌روزرسانی...  %1٪")
+                .arg(total > 0 ? int(received * 100 / total) : 0));
+        } else {
+            m_updateProgress->setLabelText(QStringLiteral("در حال دانلود به‌روزرسانی...  %1 مگابایت")
+                .arg(received / (1024.0 * 1024.0), 0, 'f', 1));
+        }
+    });
+    connect(m_updater, &UpdateChecker::downloadReady, this, [this](const QString& path) {
+        if (m_updateProgress) { m_updateProgress->close(); delete m_updateProgress; m_updateProgress = nullptr; }
+        showToast(QStringLiteral("✓  نصاب دانلود شد؛ برنامه بسته و نصاب اجرا می‌شه..."), 3000);
+#ifdef Q_OS_WIN
+        QProcess::startDetached(path, {});
+#else
+        QDesktopServices::openUrl(QUrl::fromLocalFile(path));
+#endif
+        quitApp();
+    });
+    connect(m_updater, &UpdateChecker::downloadFailed, this, [this](const QString&) {
+        if (m_updateProgress) { m_updateProgress->close(); delete m_updateProgress; m_updateProgress = nullptr; }
+        showToast(QStringLiteral("دانلود به‌روزرسانی انجام نشد؛ دوباره تلاش کن"), 3500);
+        setUpdateStatus(updateStatusText());
+    });
+    m_updateTimer = new QTimer(this);
+    m_updateTimer->setInterval(6 * 60 * 60 * 1000);         // re-evaluate every 6h, check at most once a day
+    connect(m_updateTimer, &QTimer::timeout, this, [this] { checkForUpdates(false); });
+    m_updateTimer->start();
+    if (m_autoUpdate && QDateTime::currentSecsSinceEpoch() - m_updateLastCheck > 20LL * 3600)
+        QTimer::singleShot(5000, this, [this] { checkForUpdates(false); });
+    setUpdateStatus(updateStatusText());
 
     refreshCollections();
     applyTheme(false);
@@ -424,6 +489,12 @@ void MainWindow::connectSettings() {
         if (on) checkLinks(false);
     });
     connect(m_settings, &SettingsPage::checkLinksNowRequested, this, [this] { checkLinks(true); });
+    connect(m_settings, &SettingsPage::autoUpdateChanged, this, [this](bool on) {
+        m_autoUpdate = on;
+        QSettings().setValue("autoUpdate", on);
+        if (on) QTimer::singleShot(1200, this, [this] { checkForUpdates(false); });
+    });
+    connect(m_settings, &SettingsPage::checkUpdateNowRequested, this, [this] { checkForUpdates(true); });
     connect(m_settings, &SettingsPage::quickAddKeyChanged, this, [this](const QKeySequence& k) {
         m_quickKey = k;
         QSettings().setValue("hotkeyQuickAdd", k.toString());
@@ -456,10 +527,17 @@ void MainWindow::connectSettings() {
 // ============================== window chrome ==============================
 
 void MainWindow::bringToFront() {
+    // an update found while hidden in the tray prompts as soon as we surface
+    auto maybePromptUpdate = [this] {
+        if (!m_updatePromptPending) return;
+        m_updatePromptPending = false;
+        QTimer::singleShot(300, this, [this] { promptUpdate(); });
+    };
     if (!isVisible()) {                       // hidden in the tray
         show();
         raise();
         activateWindow();
+        maybePromptUpdate();
         return;
     }
 #ifdef Q_OS_WIN
@@ -471,6 +549,7 @@ void MainWindow::bringToFront() {
 #endif
     raise();
     activateWindow();
+    maybePromptUpdate();
 }
 
 // F11 / Esc. Windows has no native animation for full screen, so we fake a Windows 11
@@ -497,7 +576,7 @@ void MainWindow::toggleFullScreen() {
             from = QRectF(QPointF(0, 0), s);
             from.moveCenter(QRectF(QRect(QPoint(0, 0), now.size())).center());
         }
-        new ZoomOverlay(m_backdrop, shot, from, 420);
+        new ZoomOverlay(m_backdrop, shot, from, 500);
     });
 }
 
@@ -744,7 +823,7 @@ void MainWindow::applyTheme(bool crossfade) {
         auto* eff = new QGraphicsOpacityEffect(shot);
         shot->setGraphicsEffect(eff);
         auto* a = new QPropertyAnimation(eff, "opacity", shot);
-        a->setDuration(440);
+        a->setDuration(Theme::Motion::kPage);
         a->setEasingCurve(Theme::easeInOut());
         a->setStartValue(1.0);
         a->setEndValue(0.0);
@@ -768,7 +847,7 @@ void MainWindow::smoothScrollTo(int value) {
     QScrollBar* sb = m_scroll->verticalScrollBar();
     if (!Theme::animations() || !isVisible()) { sb->setValue(value); return; }
     auto* a = new QPropertyAnimation(sb, "value", sb);
-    a->setDuration(520);
+    a->setDuration(620);
     a->setEasingCurve(Theme::easeOut());
     a->setStartValue(sb->value());
     a->setEndValue(value);

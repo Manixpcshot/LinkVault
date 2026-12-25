@@ -7,6 +7,7 @@
 #include "bookmark.h"
 #include "popups.h"
 #include "sync.h"
+#include "updater.h"
 
 class QLabel;
 class QMenu;
@@ -30,6 +31,7 @@ class CollectionBar;
 class Toast;
 class GlobalHotkeys;
 class LinkChecker;
+class QProgressDialog;
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -110,6 +112,13 @@ private:
     void setReminder(const QString& id, qint64 when);
     void checkReminders();
 
+    // auto-update (GitHub Releases; see updater.h / RELEASING.md)
+    void checkForUpdates(bool manual);
+    void promptUpdate();
+    void startUpdateDownload();
+    QString updateStatusText() const;
+    void setUpdateStatus(const QString& text);
+
     // tray, global hotkeys, palette
     void setupTray();
     void quitApp();
@@ -166,6 +175,9 @@ private:
     Toast* m_toast = nullptr;
     ThumbnailFetcher* m_fetcher = nullptr;
     LinkChecker* m_checker = nullptr;
+    UpdateChecker* m_updater = nullptr;
+    QProgressDialog* m_updateProgress = nullptr;
+    QTimer* m_updateTimer = nullptr;
     SyncManager* m_sync = nullptr;
     GlobalHotkeys* m_hotkeys = nullptr;
     QuickAddPanel* m_quickAdd = nullptr;
@@ -191,6 +203,10 @@ private:
     bool m_trayHintShown = false;
     bool m_quitting = false;
     bool m_linkCheck = true;
+    bool m_autoUpdate = true;
+    qint64 m_updateLastCheck = 0; // epoch seconds of the last successful update check
+    QString m_updateStatus;       // shown on the settings page
+    bool m_updatePromptPending = false;  // found while hidden in tray; prompt on tray click
     int m_checkFound = 0;         // problems found in the running check (for the summary toast)
     bool m_checkManual = false;
     QKeySequence m_quickKey, m_paletteKey;

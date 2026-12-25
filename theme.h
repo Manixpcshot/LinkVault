@@ -14,19 +14,35 @@ inline bool isDark()     { return darkRef(); }
 inline bool animations() { return animRef(); }
 
 // ---- motion: cubic-bezier curves close to Windows 11 / Fluent motion ----
+// 3.1: durations and curves live here (single source of truth) so every surface
+// moves with the same soft rhythm: gentle starts, long decelerating tails,
+// small overshoot only where a playful "spring" is wanted.
 inline QEasingCurve bezier(qreal x1, qreal y1, qreal x2, qreal y2) {
     QEasingCurve c(QEasingCurve::BezierSpline);
     c.addCubicBezierSegment(QPointF(x1, y1), QPointF(x2, y2), QPointF(1, 1));
     return c;
 }
 inline QEasingCurve easeOut()    { return bezier(0.16, 1.0, 0.30, 1.0); }  // soft decelerate (enter / move)
-inline QEasingCurve easeInOut()  { return bezier(0.65, 0.0, 0.35, 1.0); }  // point to point / cross-fade
-inline QEasingCurve easeIn()     { return bezier(0.55, 0.0, 0.90, 0.40); } // exits
-inline QEasingCurve easeSpring(qreal overshoot = 1.15) {                   // gentle overshoot (was OutBack 1.70)
+inline QEasingCurve easeInOut()  { return bezier(0.45, 0.0, 0.55, 1.0); }  // point to point / cross-fade (gentler than 0.65/0.35)
+inline QEasingCurve easeIn()     { return bezier(0.55, 0.0, 0.85, 0.45); } // exits
+inline QEasingCurve easeSpring(qreal overshoot = 1.08) {                   // gentle overshoot (was OutBack 1.70)
     QEasingCurve c(QEasingCurve::OutBack);
     c.setOvershoot(overshoot);
     return c;
 }
+
+// Durations (ms), tuned for a calm, soft feel. `scaled()` honours the
+// animations-off setting for animations that set durations directly.
+namespace Motion {
+inline constexpr int kMicro    = 140;  // presses, tiny state flips
+inline constexpr int kFast     = 220;  // hover in/out of small controls
+inline constexpr int kNormal   = 320;  // toggles, chips, menus
+inline constexpr int kEnter    = 440;  // panels, page cross-fades
+inline constexpr int kPage     = 540;  // page slide transitions
+inline constexpr int kCardIn   = 640;  // card appearance (staggered on top)
+inline constexpr int kSpring   = 540;  // switches / pins (with overshoot)
+inline int scaled(int ms) { return animations() ? ms : 1; }
+} // namespace Motion
 
 inline Colors colors(bool dark) {
     return dark
@@ -63,7 +79,7 @@ QScrollArea, QScrollArea > QWidget, #gridHolder, #grid, #emptyBox, #page { backg
 #resultLabel { color: @muted; font-size: 12px; }
 #gridSection { color: @muted; font-size: 13px; font-weight: 700; }
 #error { color: #E5484D; font-size: 12px; }
-#settingsCard { background: @glass; border: 1px solid @border; border-radius: 18px; }
+#settingsCard { background: @glass; border: 1px solid @border; border-radius: 20px; }
 #cardTitle { font-size: 15px; font-weight: 700; color: @accent; }
 #rowTitle { font-size: 14px; font-weight: 600; }
 #sep { background: @border; border: none; }
@@ -80,6 +96,7 @@ QPushButton:pressed { background: @soft; }
 QPushButton#primary { background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 @accentHover, stop:1 @accent);
                       color: white; border: none; font-weight: 600; border-radius: 12px; padding: 10px 18px; }
 QPushButton#primary:hover { background: @accentHover; }
+QPushButton#primary:pressed { background: @accent; }
 QPushButton#ghost { background: transparent; border: 1px solid transparent; color: @accent; font-weight: 600;
                     padding: 8px 14px; border-radius: 12px; }
 QPushButton#ghost:hover { background: @soft; }
@@ -92,8 +109,8 @@ QScrollBar::handle:vertical { background: @border; border-radius: 5px; min-heigh
 QScrollBar::handle:vertical:hover { background: @accent; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
 QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
-QMenu { background: @card; border: 1px solid @border; border-radius: 10px; padding: 6px; }
-QMenu::item { padding: 8px 20px; border-radius: 6px; }
+QMenu { background: @card; border: 1px solid @border; border-radius: 14px; padding: 6px; }
+QMenu::item { padding: 8px 20px; border-radius: 9px; }
 QMenu::item:selected { background: @accent; color: white; }
 QMenu::item:checked { color: @accent; font-weight: 600; }
 QMenu::item:checked:selected { color: white; }
