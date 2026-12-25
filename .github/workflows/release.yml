@@ -59,17 +59,17 @@ jobs:
         uses: actions/cache@v4
         with:
           path: C:\Qt
-          key: qt-6.8.3-mingw1310-v2
+          key: qt-6.8.3-msvc2022-webengine-v1
 
-      - name: Install Qt 6.8.3 + MinGW + CMake + Ninja (aqtinstall)
+      # Qt WebEngine on Windows is MSVC-only (Chromium needs the Microsoft
+      # toolchain), so the release build switched from MinGW to MSVC 2022.
+      - name: Install Qt 6.8.3 (MSVC 2022) + WebEngine + CMake + Ninja (aqtinstall)
         if: steps.qt-cache.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           pip install --upgrade aqtinstall
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m aqt install-qt windows desktop 6.8.3 win64_mingw -m qtwebengine --outputdir C:\Qt
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m aqt install-tool windows desktop tools_mingw1310 qt.tools.win64_mingw1310 --outputdir C:\Qt
+          python -m aqt install-qt windows desktop 6.8.3 win64_msvc2022_64 -m qtwebengine qtwebchannel qtpositioning --outputdir C:\Qt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m aqt install-tool windows desktop tools_cmake qt.tools.cmake --outputdir C:\Qt
           python -m aqt install-tool windows desktop tools_ninja qt.tools.ninja --outputdir C:\Qt
@@ -78,8 +78,7 @@ jobs:
         shell: pwsh
         run: |
           $candidates = @(
-            "C:\Qt\6.8.3\mingw_64\bin",
-            "C:\Qt\Tools\mingw1310_64\bin",
+            "C:\Qt\6.8.3\msvc2022_64\bin",
             "C:\Qt\Tools\CMake_64\bin",
             "C:\Qt\Tools\Ninja"
           )
@@ -91,14 +90,19 @@ jobs:
             if (Test-Path $bin) { $bin >> $env:GITHUB_PATH }
           }
 
+      - name: Set up MSVC environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
       - name: Build (Release) and deploy Qt DLLs
         shell: pwsh
         run: |
           "=== toolchain ===" | Tee-Object build.log
           cmake --version 2>&1 | Tee-Object -Append build.log
-          g++ --version 2>&1 | Tee-Object -Append build.log
+          where.exe cl 2>&1 | Tee-Object -Append build.log
           "=== configure ===" | Tee-Object -Append build.log
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++ -DCMAKE_PREFIX_PATH=C:\Qt\6.8.3\mingw_64 2>&1 | Tee-Object -Append build.log
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=C:\Qt\6.8.3\msvc2022_64 2>&1 | Tee-Object -Append build.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "=== build ===" | Tee-Object -Append build.log
           cmake --build build --config Release --parallel 2>&1 | Tee-Object -Append build.log
@@ -107,8 +111,13 @@ jobs:
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item build\LinkVault.exe dist\
           "=== windeployqt ===" | Tee-Object -Append build.log
-          & C:\Qt\6.8.3\mingw_64\bin\windeployqt.exe --release --no-translations --compiler-runtime dist\LinkVault.exe 2>&1 | Tee-Object -Append build.log
+          & C:\Qt\6.8.3\msvc2022_64\bin\windeployqt.exe --release --no-translations dist\LinkVault.exe 2>&1 | Tee-Object -Append build.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "=== VC++ runtime (side-by-side) ===" | Tee-Object -Append build.log
+          $crtBase = Get-ChildItem "${env:VCToolsInstallDir}VC\Redist\MSVC" -Directory | Sort-Object Name -Descending | Select-Object -First 1
+          $crt = Join-Path $crtBase.FullName "x64\Microsoft.VC143.CRT"
+          if (-not (Test-Path $crt)) { throw "VC143 CRT directory not found at $crt" }
+          Copy-Item (Join-Path $crt "*.dll") dist\
           Get-ChildItem dist | Select-Object Name, Length
 
       - name: Publish build log as issue (on failure)

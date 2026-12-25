@@ -10,6 +10,6 @@
   (`collections.json` / `deleted.json`) تا نسخه‌های قدیمی فایل اصلی را بخوانند. `modified` فقط از هش آیتم پر می‌شود.
 - **آپدیت خودکار به قرارداد ریلیز وابسته است** (`updater.h/.cpp` + `RELEASING.md`): تگ `vX.Y`، دارایی `Setup*.exe`
   و `portable*.zip`، ریلیز غیر draft/prerelease. این قرارداد را بی‌صدا عوض نکن.
-- **بیلد:** ویندوز + Qt 6.8.3 ‏(MinGW 64-bit) + CMake/Ninja با `build.bat`؛ نصاب با `build_setup.bat`.
+- **بیلد:** ویندوز + Qt 6.8.3 ‏(MSVC 2022 64-bit، چون WebEngine فقط MSVC دارد) + CMake/Ninja با `build.bat`؛ نصاب با `build_setup.bat`.
   تست‌سوییت خودکار وجود ندارد — بیلد ویندوزی ورک‌فلو در CI مرجع کامپایل است.
 - خط‌های انتهایی فایل‌های `.bat` و `app.rc` را عوض نکن (`.gitattributes` آن‌ها را `-text` گذاشته).

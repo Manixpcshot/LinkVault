@@ -36,7 +36,7 @@
 
 ## ساخت از سورس
 
-برای ساخت همین نسخه، Qt 6.8.3 با MinGW 64-bit (به‌همراه ماژول `qtwebengine` برای مرورگر داخلی)، به‌همراه CMake و Ninja را نصب کنید. فایل `CMakeLists.txt` را در Qt Creator باز کنید یا `build.bat` را اجرا کنید. خروجی قابل اجرا و DLLهای موردنیاز در `dist` قرار می‌گیرند.
+برای ساخت همین نسخه، Qt 6.8.3 با MSVC 2022 ‏64-bit (به‌همراه ماژول‌های `qtwebengine` و وابستگی‌هایش `qtwebchannel` و `qtpositioning` که برای مرورگر داخلی لازم‌اند — روی ویندوز WebEngine فقط برای MSVC منتشر می‌شود)، به‌همراه CMake و Ninja را نصب کنید. فایل `CMakeLists.txt` را در Qt Creator باز کنید یا `build.bat` را اجرا کنید. خروجی قابل اجرا و DLLهای موردنیاز در `dist` قرار می‌گیرند.
 
 برای ساخت نصاب، Inno Setup 6 را نصب کنید و `build_setup.bat` را اجرا کنید. خروجی در `Setup\LinkVault-Setup-3.6.exe` ساخته می‌شود.
 
