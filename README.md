@@ -1,8 +1,8 @@
-# LinkVault 3.6
+# LinkVault 3.7
 
 مدیر بوکمارک دسکتاپ برای ویندوز با رابط فارسی و راست‌به‌چپ، ساخته‌شده با C++17 و Qt 6. لینک‌ها را ذخیره کنید، در کالکشن‌ها بچینید و با جست‌وجو یا پالت فرمان دوباره پیدایشان کنید.
 
-[دانلود نسخهٔ ویندوز](https://github.com/Manixpcshot/LinkVault/releases/tag/v3.6) · [تغییرات نسخه‌ها](CHANGES.md)
+[دانلود نسخهٔ ویندوز](https://github.com/Manixpcshot/LinkVault/releases/tag/v3.7) · [تغییرات نسخه‌ها](CHANGES.md)
 
 ![کتابخانهٔ LinkVault در حالت شب، با کالکشن‌ها و لینک‌های سنجاق‌شده](docs/screenshots/library.png)
 
@@ -31,14 +31,14 @@
 
 نسخهٔ ویندوز برای **Windows 10 و 11، نسخهٔ ۶۴ بیتی (x64)** بسته‌بندی شده است.
 
-- **نصاب** — فایل `LinkVault-Setup-3.6.exe` را اجرا کنید.
-- **نسخهٔ قابل‌حمل** — فایل `LinkVault-3.6-windows-x64-portable.zip` را کامل استخراج کنید و `LinkVault.exe` را از همان پوشه باز کنید. داده‌های این نسخه هم در پوشهٔ داده‌های کاربر ویندوز ذخیره می‌شوند.
+- **نصاب** — فایل `LinkVault-Setup-3.7.exe` را اجرا کنید.
+- **نسخهٔ قابل‌حمل** — فایل `LinkVault-3.7-windows-x64-portable.zip` را کامل استخراج کنید و `LinkVault.exe` را از همان پوشه باز کنید. داده‌های این نسخه هم در پوشهٔ داده‌های کاربر ویندوز ذخیره می‌شوند.
 
 ## ساخت از سورس
 
 برای ساخت همین نسخه، Qt 6.8.3 با MSVC 2022 ‏64-bit (به‌همراه ماژول‌های `qtwebengine` و وابستگی‌هایش `qtwebchannel` و `qtpositioning` که برای مرورگر داخلی لازم‌اند — روی ویندوز WebEngine فقط برای MSVC منتشر می‌شود)، به‌همراه CMake و Ninja را نصب کنید. فایل `CMakeLists.txt` را در Qt Creator باز کنید یا `build.bat` را اجرا کنید. خروجی قابل اجرا و DLLهای موردنیاز در `dist` قرار می‌گیرند.
 
-برای ساخت نصاب، Inno Setup 6 را نصب کنید و `build_setup.bat` را اجرا کنید. خروجی در `Setup\LinkVault-Setup-3.6.exe` ساخته می‌شود.
+برای ساخت نصاب، Inno Setup 6 را نصب کنید و `build_setup.bat` را اجرا کنید. خروجی در `Setup\LinkVault-Setup-3.7.exe` ساخته می‌شود.
 
 ## ساختار کد
 

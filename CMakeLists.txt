@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(LinkVault VERSION 3.6 LANGUAGES CXX)
+project(LinkVault VERSION 3.7 LANGUAGES CXX)
 if(WIN32)
     enable_language(RC)
 endif()
