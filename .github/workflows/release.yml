@@ -114,10 +114,11 @@ jobs:
           & C:\Qt\6.8.3\msvc2022_64\bin\windeployqt.exe --release --no-translations dist\LinkVault.exe 2>&1 | Tee-Object -Append build.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "=== VC++ runtime (side-by-side) ===" | Tee-Object -Append build.log
-          $crtBase = Get-ChildItem "${env:VCToolsInstallDir}VC\Redist\MSVC" -Directory | Sort-Object Name -Descending | Select-Object -First 1
-          $crt = Join-Path $crtBase.FullName "x64\Microsoft.VC143.CRT"
-          if (-not (Test-Path $crt)) { throw "VC143 CRT directory not found at $crt" }
-          Copy-Item (Join-Path $crt "*.dll") dist\
+          $vsInstall = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $crt = Get-ChildItem (Join-Path $vsInstall "VC\Redist\MSVC") -Recurse -Directory -Filter "Microsoft.VC143.CRT" | Select-Object -First 1
+          if (-not $crt) { throw "VC143 CRT directory not found under $vsInstall\VC\Redist\MSVC" }
+          $crt.FullName | Tee-Object -Append build.log
+          Copy-Item (Join-Path $crt.FullName "*.dll") dist\
           Get-ChildItem dist | Select-Object Name, Length
 
       - name: Publish build log as issue (on failure)
