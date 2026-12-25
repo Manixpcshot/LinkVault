@@ -98,7 +98,7 @@ jobs:
           cmake --version 2>&1 | Tee-Object -Append build.log
           g++ --version 2>&1 | Tee-Object -Append build.log
           "=== configure ===" | Tee-Object -Append build.log
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ -DCMAKE_PREFIX_PATH=C:\Qt\6.8.3\mingw_64 2>&1 | Tee-Object -Append build.log
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++ -DCMAKE_PREFIX_PATH=C:\Qt\6.8.3\mingw_64 2>&1 | Tee-Object -Append build.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "=== build ===" | Tee-Object -Append build.log
           cmake --build build --config Release --parallel 2>&1 | Tee-Object -Append build.log

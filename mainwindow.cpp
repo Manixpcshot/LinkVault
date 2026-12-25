@@ -32,6 +32,7 @@
 #include <QCryptographicHash>
 #include <QProcess>
 #include <QPropertyAnimation>
+#include <QProgressDialog>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QSaveFile>
