@@ -1,9 +1,8 @@
 #pragma once
 #include <QObject>
 #include <QNetworkAccessManager>
+#include <QProcess>
 #include <QString>
-
-class QProcess;
 
 // Result of checking the latest GitHub release. Kept as a plain struct held by
 // UpdateChecker (signals carry only the version string, so no metatype wiring).
