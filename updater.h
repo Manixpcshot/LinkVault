@@ -3,6 +3,8 @@
 #include <QNetworkAccessManager>
 #include <QString>
 
+class QProcess;
+
 // Result of checking the latest GitHub release. Kept as a plain struct held by
 // UpdateChecker (signals carry only the version string, so no metatype wiring).
 struct UpdateInfo {
@@ -11,15 +13,19 @@ struct UpdateInfo {
     QString name;         // release title
     QString notes;        // release body (markdown)
     QString pageUrl;      // html_url of the release
-    QString setupUrl;     // browser_download_url of the Setup .exe asset
+    QString setupUrl;     // browser_download_url of the Setup .exe asset (fresh installs)
     qint64 setupSize = 0; // bytes, 0 = unknown
     QString setupDigest;  // e.g. "sha256:<hex>" when the API provides it
-    QString portableUrl;  // browser_download_url of the portable .zip asset
+    QString portableUrl;  // browser_download_url of the portable .zip asset (in-app updates)
+    qint64 portableSize = 0;
+    QString portableDigest;
     bool isValid() const { return !version.isEmpty(); }
 };
 
-// Checks GitHub Releases of Manixpcshot/LinkVault for a newer version and can
-// download the Setup asset in-app so the user only has to confirm the installer.
+// Checks GitHub Releases of Manixpcshot/LinkVault for a newer version.
+// v3.3: updates happen fully in-app -- the portable zip is downloaded,
+// extracted (system tar) and swapped over the running program's files by
+// MainWindow, which then relaunches itself. No separate Setup wizard.
 // The release contract (tag vX.Y, asset names, checksums) lives in RELEASING.md.
 class UpdateChecker : public QObject {
     Q_OBJECT
@@ -34,7 +40,8 @@ public:
     bool isDownloading() const { return m_downloadReply != nullptr; }
 
     void check(bool manual);                               // async; result via signals below
-    void downloadSetup(const UpdateInfo& info);            // async; progress + ready/failed via signals
+    void downloadPortable(const UpdateInfo& info);         // async; progress + ready/failed via signals
+    void extractPortable(const QString& zipPath);          // async unzip via the system tar
     void cancelDownload();
 
 signals:
@@ -42,8 +49,10 @@ signals:
     void upToDate(bool manual);                            // check succeeded, nothing newer
     void checkFailed(const QString& error, bool manual);   // network/parse problem (silent when !manual)
     void downloadProgress(qint64 received, qint64 total);  // total = -1 when unknown
-    void downloadReady(const QString& filePath);           // installer downloaded (and digest-verified if known)
+    void downloadReady(const QString& filePath);           // portable zip downloaded (and digest-verified if known)
     void downloadFailed(const QString& error);
+    void extracted(const QString& dir);                    // zip unpacked; ready for the file swap
+    void installFailed(const QString& error);              // extraction problem
 
 private:
     void onCheckFinished();
@@ -52,12 +61,16 @@ private:
     bool verifyDigest(const QString& path, const QString& digest) const;
     QNetworkRequest makeRequest(const QUrl& url) const;
 
+    void onExtractFinished(int exitCode, QProcess::ExitStatus status);
+
     QNetworkAccessManager m_nam;
     QNetworkReply* m_checkReply = nullptr;
     QNetworkReply* m_downloadReply = nullptr;
     class QFile* m_downloadFile = nullptr;
+    QProcess* m_extractProc = nullptr;
     UpdateInfo m_last;
     bool m_manual = false;
     QString m_downloadDest;
     QString m_downloadDigest;
+    QString m_extractDest;
 };

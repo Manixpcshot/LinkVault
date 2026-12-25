@@ -33,6 +33,7 @@ class Toast;
 class GlobalHotkeys;
 class LinkChecker;
 class QProgressDialog;
+class QNetworkReply;
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -92,6 +93,10 @@ private:
     void openArchive(const QString& id);
     void showStats();
     void aiSummarize(const QString& id);
+    void aiTestConnection();                       // settings: tiny ping to the configured API
+    void aiFetchModels();                          // settings: GET {base}/models -> model combo
+    QString aiErrorText(int httpCode, QNetworkReply* reply) const;   // friendly Persian AI errors
+    bool applyPortableUpdate(const QString& extractedDir, QString& error);  // in-app self-update swap
     void onCopy(const QString& id);
     void togglePin(const QString& id);
     void undoDelete();
@@ -193,6 +198,7 @@ private:
     LinkChecker* m_checker = nullptr;
     UpdateChecker* m_updater = nullptr;
     QProgressDialog* m_updateProgress = nullptr;
+    QString m_updateZipPath;                       // portable zip being installed (for cleanup)
     QTimer* m_updateTimer = nullptr;
     SyncManager* m_sync = nullptr;
     WebDavSync* m_webdav = nullptr;
@@ -213,6 +219,7 @@ private:
     bool m_firstShow = true;
     bool m_wasMaximized = false;  // state to return to when leaving full screen
     int m_themeMode = 0;          // 0 light, 1 dark, 2 follow system
+    int m_accent = 0;             // Theme accent preset index (v3.3)
     int m_sort = 0;               // 0 newest, 1 oldest, 2 name, 3 most opened, 4 recently opened
     int m_filterMode = 0;         // 0 all, 1 pinned only, 2 problems, 3 trash
     QString m_collectionFilter;   // empty = all collections

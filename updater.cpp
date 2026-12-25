@@ -2,6 +2,8 @@
 #include <QCryptographicHash>
 #include <QFile>
 #include <QFileInfo>
+#include <QDir>
+#include <QProcess>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -12,7 +14,7 @@
 #include <QVersionNumber>
 
 #ifndef LINKVAULT_VERSION
-#  define LINKVAULT_VERSION "3.1"   // fallback; CMake injects the real one from project(VERSION ...)
+#  define LINKVAULT_VERSION "3.3"   // fallback; CMake injects the real one from project(VERSION ...)
 #endif
 
 namespace {
@@ -99,6 +101,8 @@ void UpdateChecker::onCheckFinished() {
         } else if (isZip && name.contains(QStringLiteral("portable"), Qt::CaseInsensitive)
                    && info.portableUrl.isEmpty()) {
             info.portableUrl = url;
+            info.portableSize = asset.value("size").toVariant().toLongLong();
+            info.portableDigest = asset.value("digest").toString();
         }
     }
 
@@ -106,11 +110,11 @@ void UpdateChecker::onCheckFinished() {
     emit updateAvailable(info.version, manual);
 }
 
-void UpdateChecker::downloadSetup(const UpdateInfo& info) {
-    if (m_downloadReply || info.setupUrl.isEmpty()) return;
+void UpdateChecker::downloadPortable(const UpdateInfo& info) {
+    if (m_downloadReply || info.portableUrl.isEmpty()) return;
     const QString dir = QStandardPaths::writableLocation(QStandardPaths::TempLocation);
-    m_downloadDest = dir + QStringLiteral("/LinkVault-Setup-%1.exe").arg(info.version);
-    m_downloadDigest = info.setupDigest;
+    m_downloadDest = dir + QStringLiteral("/LinkVault-%1-portable.zip").arg(info.version);
+    m_downloadDigest = info.portableDigest.isEmpty() ? info.setupDigest : info.portableDigest;
     QFile::remove(m_downloadDest);                       // stale installer from an earlier attempt
     m_downloadFile = new QFile(m_downloadDest, this);
     if (!m_downloadFile->open(QIODevice::WriteOnly)) {
@@ -119,7 +123,7 @@ void UpdateChecker::downloadSetup(const UpdateInfo& info) {
         emit downloadFailed(QStringLiteral("فایل موقت ساخته نشد"));
         return;
     }
-    m_downloadReply = m_nam.get(makeRequest(QUrl(info.setupUrl)));
+    m_downloadReply = m_nam.get(makeRequest(QUrl(info.portableUrl)));
     connect(m_downloadReply, &QNetworkReply::downloadProgress, this, &UpdateChecker::onDownloadProgress);
     connect(m_downloadReply, &QNetworkReply::readyRead, this, [this] {
         if (m_downloadFile && m_downloadReply) m_downloadFile->write(m_downloadReply->readAll());
@@ -161,6 +165,50 @@ void UpdateChecker::onDownloadFinished() {
         return;
     }
     emit downloadReady(path);
+}
+
+void UpdateChecker::extractPortable(const QString& zipPath) {
+    if (m_extractProc) return;
+    m_extractDest = QStandardPaths::writableLocation(QStandardPaths::TempLocation)
+                    + QStringLiteral("/LinkVault-update-%1").arg(m_last.version);
+    QDir(m_extractDest).removeRecursively();
+    if (!QDir().mkpath(m_extractDest)) {
+        emit installFailed(QStringLiteral("پوشهٔ موقت برای نصب ساخته نشد"));
+        return;
+    }
+    // Windows 10+ ships bsdtar as System32\tar.exe, which unpacks zips fine.
+    QString tar = QStandardPaths::findExecutable(QStringLiteral("tar"));
+    if (tar.isEmpty()) {
+        const QString root = qEnvironmentVariable("SystemRoot", QStringLiteral("C:\\Windows"));
+        const QString candidate = root + QStringLiteral("\\System32\\tar.exe");
+        if (QFile::exists(candidate)) tar = candidate;
+    }
+    if (tar.isEmpty()) {
+        emit installFailed(QStringLiteral("ابزار استخراج ویندوز (tar) پیدا نشد؛ از صفحهٔ انتشار نصب کن"));
+        return;
+    }
+    m_extractProc = new QProcess(this);
+    connect(m_extractProc, &QProcess::finished, this, &UpdateChecker::onExtractFinished);
+    m_extractProc->start(tar, {QStringLiteral("-xf"), zipPath, QStringLiteral("-C"), m_extractDest});
+}
+
+void UpdateChecker::onExtractFinished(int exitCode, QProcess::ExitStatus status) {
+    if (m_extractProc) { m_extractProc->deleteLater(); m_extractProc = nullptr; }
+    QString root = m_extractDest;
+    if (!QFile::exists(root + QStringLiteral("/LinkVault.exe"))) {
+        // tolerate a zip that wraps everything in one top-level folder
+        const QDir dir(root);
+        const QStringList subs = dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+        for (const QString& sub : subs) {
+            if (QFile::exists(root + "/" + sub + "/LinkVault.exe")) { root += "/" + sub; break; }
+        }
+    }
+    if (status != QProcess::NormalExit || exitCode != 0
+        || !QFile::exists(root + QStringLiteral("/LinkVault.exe"))) {
+        emit installFailed(QStringLiteral("استخراج بستهٔ به‌روزرسانی ناموفق بود"));
+        return;
+    }
+    emit extracted(root);
 }
 
 bool UpdateChecker::verifyDigest(const QString& path, const QString& digest) const {

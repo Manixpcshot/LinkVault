@@ -3,7 +3,12 @@
 #include <QIcon>
 #include <QLocalServer>
 #include <QLocalSocket>
+#include <QDir>
+#include <QDirIterator>
+#include <QElapsedTimer>
+#include <QThread>
 #include <QSettings>
+#include <QStandardPaths>
 #include <QUrl>
 #include <QUrlQuery>
 #ifdef Q_OS_WIN
@@ -70,6 +75,7 @@ int main(int argc, char** argv) {
 
     QString addUrl, addTitle, addCollection;
     const bool hasAdd = parseAddRequest(app.arguments().mid(1), addUrl, addTitle, addCollection);
+    const bool updatedLaunch = app.arguments().contains(QStringLiteral("--lv-updated"));
 
     registerProtocol();
 
@@ -80,15 +86,44 @@ int main(int argc, char** argv) {
         QLocalSocket probe;
         probe.connectToServer(key);
         if (probe.waitForConnected(300)) {
-            if (hasAdd) {
-                const QString payload = QString("add\t%1\t%2\t%3").arg(encodeField(addUrl), encodeField(addTitle), encodeField(addCollection));
-                probe.write(payload.toUtf8());
+            if (updatedLaunch) {
+                // in-app self-update: the previous instance is still swapping
+                // files and shutting down. Wait for its local server to vanish
+                // (up to ~6 s) instead of telling it to "show".
+                QElapsedTimer timer;
+                timer.start();
+                while (timer.elapsed() < 6000) {
+                    QCoreApplication::processEvents();
+                    QThread::msleep(150);
+                    QLocalSocket again;
+                    again.connectToServer(key);
+                    if (!again.waitForConnected(200)) break;
+                }
             } else {
-                probe.write("show");
+                if (hasAdd) {
+                    const QString payload = QString("add\t%1\t%2\t%3").arg(encodeField(addUrl), encodeField(addTitle), encodeField(addCollection));
+                    probe.write(payload.toUtf8());
+                } else {
+                    probe.write("show");
+                }
+                probe.waitForBytesWritten(300);
+                return 0;
             }
-            probe.waitForBytesWritten(300);
-            return 0;
         }
+    }
+
+    // first instance from here on: clear any "*.lvold" backups an interrupted
+    // self-update left in the install folder, plus stale extraction folders
+    {
+        const QString appDir = QCoreApplication::applicationDirPath();
+        QDirIterator it(appDir, QDir::Files, QDirIterator::Subdirectories);
+        while (it.hasNext()) {
+            const QString path = it.next();
+            if (path.endsWith(QStringLiteral(".lvold"))) QFile::remove(path);
+        }
+        const QDir temp(QStandardPaths::writableLocation(QStandardPaths::TempLocation));
+        for (const QString& name : temp.entryList({QStringLiteral("LinkVault-update-*")}, QDir::Dirs))
+            QDir(temp.filePath(name)).removeRecursively();
     }
 
     QFont f;
