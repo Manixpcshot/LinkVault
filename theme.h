@@ -156,6 +156,7 @@ QScrollArea, QScrollArea > QWidget, #gridHolder, #grid, #emptyBox, #page { backg
 #gridSection { color: @muted; font-size: 13px; font-weight: 700; }
 #error { color: #E5484D; font-size: 12px; }
 #settingsCard { background: @glass; border: 1px solid @border; border-radius: 20px; }
+#browserBar { background: @glass; border-bottom: 1px solid @border; }
 #cardTitle { font-size: 15px; font-weight: 700; color: @accent; }
 #rowTitle { font-size: 14px; font-weight: 600; }
 #sep { background: @border; border: none; }

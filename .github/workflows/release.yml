@@ -59,7 +59,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: C:\Qt
-          key: qt-6.8.3-mingw1310-v1
+          key: qt-6.8.3-mingw1310-v2
 
       - name: Install Qt 6.8.3 + MinGW + CMake + Ninja (aqtinstall)
         if: steps.qt-cache.outputs.cache-hit != 'true'
@@ -67,7 +67,7 @@ jobs:
         run: |
           pip install --upgrade aqtinstall
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m aqt install-qt windows desktop 6.8.3 win64_mingw --outputdir C:\Qt
+          python -m aqt install-qt windows desktop 6.8.3 win64_mingw -m qtwebengine --outputdir C:\Qt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m aqt install-tool windows desktop tools_mingw1310 qt.tools.win64_mingw1310 --outputdir C:\Qt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

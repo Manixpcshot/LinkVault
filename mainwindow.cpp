@@ -109,6 +109,8 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     Theme::animRef() = st.value("animations", true).toBool();
     m_minimizeOnOpen = st.value("minimizeOnOpen", false).toBool();
     m_useClipboard = st.value("useClipboard", true).toBool();
+    m_internalBrowser = st.value("internalBrowser", true).toBool();
+    m_autoArchive = st.value("autoArchive", true).toBool();
     m_sort = qBound(0, st.value("sort", 0).toInt(), 4);
     m_mica = st.value("mica", false).toBool();
     m_closeToTray = st.value("closeToTray", false).toBool();
@@ -666,6 +668,15 @@ void MainWindow::connectSettings() {
         showToast(key.isEmpty() && !local ? "تنظیمات AI ذخیره شد (کلید خالی است)"
                                           : "✓  تنظیمات AI ذخیره شد", 2200);
     });
+    connect(m_settings, &SettingsPage::internalBrowserChanged, this, [this](bool on) {
+        m_internalBrowser = on;
+        QSettings().setValue("internalBrowser", on);
+    });
+    connect(m_settings, &SettingsPage::autoArchiveChanged, this, [this](bool on) {
+        m_autoArchive = on;
+        QSettings().setValue("autoArchive", on);
+    });
+    connect(m_settings, &SettingsPage::resetSettingsRequested, this, [this] { resetSettings(); });
     connect(m_settings, &SettingsPage::aiTestRequested, this, [this] { aiTestConnection(); });
     connect(m_settings, &SettingsPage::aiFetchModelsRequested, this, [this] { aiFetchModels(); });
     connect(m_settings, &SettingsPage::exportRequested, this, &MainWindow::exportData);
@@ -1355,8 +1366,12 @@ void MainWindow::onOpen(const QString& id) {
     m_items[i].visits++;
     m_items[i].lastOpened = QDateTime::currentSecsSinceEpoch();
     persist();
-    QDesktopServices::openUrl(QUrl(m_items[i].url));
-    if (m_minimizeOnOpen) showMinimized();
+    if (m_internalBrowser) {
+        openInternalBrowser(m_items[i].url);
+    } else {
+        QDesktopServices::openUrl(QUrl(m_items[i].url));
+        if (m_minimizeOnOpen) showMinimized();
+    }
     if (m_sort >= 3) QTimer::singleShot(400, this, [this] { refresh(true); });
 }
 
@@ -1677,7 +1692,7 @@ void MainWindow::onFetched(const QString& id, const QString& cover, const QStrin
     if (!cover.isEmpty()) m_items[i].imagePath = cover;
     if (!icon.isEmpty()) m_items[i].iconPath = icon;
     if (m_autoName.contains(id) && !title.isEmpty()) m_items[i].name = title;
-    if (!html.isEmpty()) {                    // offline copy of the page (v3.2)
+    if (m_autoArchive && !html.isEmpty()) {   // offline copy of the page (v3.2, toggle v3.6)
         const QString path = Storage::archiveDir() + "/" + id + ".html";
         QFile f(path);
         if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
