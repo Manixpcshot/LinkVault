@@ -113,12 +113,49 @@ jobs:
           "=== windeployqt ===" | Tee-Object -Append build.log
           & C:\Qt\6.8.3\msvc2022_64\bin\windeployqt.exe --release --no-translations dist\LinkVault.exe 2>&1 | Tee-Object -Append build.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          "=== VC++ runtime (side-by-side) ===" | Tee-Object -Append build.log
+          "=== VC++ runtime (side-by-side, x64) ===" | Tee-Object -Append build.log
           $vsInstall = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
-          $crt = Get-ChildItem (Join-Path $vsInstall "VC\Redist\MSVC") -Recurse -Directory -Filter "Microsoft.VC143.CRT" | Select-Object -First 1
-          if (-not $crt) { throw "VC143 CRT directory not found under $vsInstall\VC\Redist\MSVC" }
-          $crt.FullName | Tee-Object -Append build.log
-          Copy-Item (Join-Path $crt.FullName "*.dll") dist\
+          $redist = Join-Path $vsInstall "VC\Redist\MSVC"
+          $crtVer = Get-ChildItem $redist -Directory | Sort-Object Name -Descending | Select-Object -First 1
+          $crt = Join-Path $crtVer.FullName "x64\Microsoft.VC143.CRT"
+          if (-not (Test-Path $crt)) { throw "x64 VC143 CRT directory not found at $crt" }
+          $crt | Tee-Object -Append build.log
+          Copy-Item (Join-Path $crt "*.dll") dist\ -Force -ErrorAction Stop
+          "=== ANGLE / SwiftShader / Vulkan files from Qt bin (if windeployqt missed any) ===" | Tee-Object -Append build.log
+          foreach ($extra in @("libEGL.dll","libGLESv2.dll","d3dcompiler_47.dll","vk_swiftshader.dll","libvk_swiftshader.dll","vulkan-1.dll","dxcompiler.dll","dxil.dll")) {
+            $src = Join-Path "C:\Qt\6.8.3\msvc2022_64\bin" $extra
+            if ((Test-Path $src) -and -not (Test-Path (Join-Path "dist" $extra))) {
+              Copy-Item $src dist\ -Force -ErrorAction Stop
+              "copied $extra from Qt bin" | Tee-Object -Append build.log
+            }
+          }
+          "=== dist listing ===" | Tee-Object -Append build.log
+          Get-ChildItem dist -Recurse -File | ForEach-Object { $_.FullName.Replace((Get-Location).Path + "\", "") } | Tee-Object -Append build.log
+          "=== verify deployment closure ===" | Tee-Object -Append build.log
+          $systemDlls = @("kernel32.dll","kernelbase.dll","user32.dll","gdi32.dll","advapi32.dll","shell32.dll","ole32.dll","oleaut32.dll","ws2_32.dll","bcrypt.dll","dwmapi.dll","version.dll","winmm.dll","imm32.dll","shlwapi.dll","rpcrt4.dll","sechost.dll","msvcrt.dll","ucrtbase.dll","setupapi.dll","cfgmgr32.dll","crypt32.dll","iphlpapi.dll","comdlg32.dll","uxtheme.dll","dbghelp.dll","powrprof.dll","wintrust.dll","dnsapi.dll","ntdll.dll","winspool.drv","profapi.dll","bcryptprimitives.dll","dxgi.dll","d3d11.dll","d3d12.dll")
+          $missing = @()
+          foreach ($req in @("Qt6WebEngineCore.dll","Qt6WebEngineWidgets.dll","QtWebEngineProcess.exe","resources\icudtl.dat","resources\qtwebengine_resources.pak","vcruntime140.dll","msvcp140.dll","concrt140.dll")) {
+            if (-not (Test-Path (Join-Path "dist" $req))) { $missing += "required file missing: $req" }
+          }
+          foreach ($target in @("dist\LinkVault.exe","dist\QtWebEngineProcess.exe","dist\Qt6WebEngineCore.dll","dist\Qt6WebEngineWidgets.dll")) {
+            if (-not (Test-Path $target)) { continue }
+            $deps = (& dumpbin /dependents $target 2>&1) | Select-String -Pattern '^\s+([\w.\-]+\.dll)\s*$' | ForEach-Object { $_.Matches[0].Groups[1].Value }
+            foreach ($dep in $deps) {
+              $low = $dep.ToLower()
+              if ($low -like "api-ms-*" -or $low -like "ext-ms-*") { continue }
+              if ($systemDlls -contains $low) { continue }
+              if (-not (Test-Path (Join-Path "dist" $dep))) { $missing += "$dep needed by $target" }
+            }
+          }
+          foreach ($d in @("vcruntime140.dll","msvcp140.dll","concrt140.dll")) {
+            $p = Join-Path "dist" $d
+            if ((Test-Path $p) -and ((& dumpbin /headers $p 2>&1 | Out-String) -notmatch "8664 machine")) { $missing += "$d is not x64!" }
+          }
+          if ($missing) {
+            $missing | Tee-Object -Append build.log
+            throw "Deployment closure incomplete: $($missing -join '; ')"
+          }
+          "deployment closure OK" | Tee-Object -Append build.log
           Get-ChildItem dist | Select-Object Name, Length
 
       - name: Publish build log as issue (on failure)
