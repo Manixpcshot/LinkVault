@@ -37,7 +37,7 @@ bool UpdateChecker::isNewer(const QString& candidate, const QString& current) {
 
 QNetworkRequest UpdateChecker::makeRequest(const QUrl& url) const {
     QNetworkRequest r(url);
-    r.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("%1/%2").arg(QLatin1String(kUA), currentVersion()));
+    r.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("%1/%2").arg(QString::fromLatin1(kUA), currentVersion()));
     r.setRawHeader("Accept", "application/vnd.github+json");
     r.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
     r.setTransferTimeout(15000);
